@@ -5590,6 +5590,7 @@ body.solo-lectura .menu-principal{top:96px!important}
         <button type="button" class="tab-btn" onclick="mostrarTabCategoria('categoria-{{ forloop.counter }}', 'equipos', this)">Equipos</button>
     </div>
 
+    {% if pestaña_categoria == 'posiciones' %}
     <!-- ===================== TABLA DE POSICIONES ===================== -->
     <div class="tab-content active" data-tab="posiciones">
         <div class="bloque">
@@ -5731,6 +5732,8 @@ body.solo-lectura .menu-principal{top:96px!important}
         </div>
     </div>
 
+    {% endif %}
+    {% if pestaña_categoria == 'goleadores' %}
     <!-- ===================== GOLEADORES ===================== -->
     <div class="tab-content" data-tab="goleadores">
         <div class="bloque">
@@ -5783,6 +5786,8 @@ body.solo-lectura .menu-principal{top:96px!important}
         </div>
     </div>
 
+    {% endif %}
+    {% if pestaña_categoria == 'valla' %}
     <!-- ===================== VALLA MENOS VENCIDA ===================== -->
     <div class="tab-content" data-tab="valla">
         <div class="bloque">
@@ -5840,6 +5845,8 @@ body.solo-lectura .menu-principal{top:96px!important}
         </div>
     </div>
 
+    {% endif %}
+    {% if pestaña_categoria == 'tarjetas' %}
     <!-- ===================== TARJETAS Y ALERTAS ===================== -->
     <div class="tab-content" data-tab="tarjetas">
         <div class="bloque">
@@ -5985,6 +5992,8 @@ body.solo-lectura .menu-principal{top:96px!important}
         </div>
     </div>
 
+    {% endif %}
+    {% if pestaña_categoria == 'foraneos' %}
     <!-- ===================== FORÁNEOS ===================== -->
     <div class="tab-content" data-tab="foraneos">
         <div class="bloque">
@@ -6040,6 +6049,8 @@ body.solo-lectura .menu-principal{top:96px!important}
         </div>
     </div>
 
+    {% endif %}
+    {% if pestaña_categoria == 'fase1' %}
     <!-- ===================== FECHAS FASE 1 ===================== -->
     <div class="tab-content" data-tab="fase1">
         <div class="bloque">
@@ -6150,6 +6161,8 @@ body.solo-lectura .menu-principal{top:96px!important}
         </div>
     </div>
 
+{% endif %}
+{% if pestaña_categoria == 'finales' %}
 <!-- ===================== FASE FINAL ===================== -->
 <div class="tab-content" data-tab="finales">
     <div class="bloque">
@@ -6983,6 +6996,8 @@ body.solo-lectura .menu-principal{top:96px!important}
     </div>
 </div>
 
+{% endif %}
+{% if pestaña_categoria == 'equipos' %}
 <!-- ===================== EQUIPOS Y JUGADORES ===================== -->
 <div class="tab-content" data-tab="equipos">
     <div class="bloque">
@@ -7070,6 +7085,7 @@ body.solo-lectura .menu-principal{top:96px!important}
         {% endfor %}
     </div>
 </div>
+{% endif %}
 </div>  <!-- CIERRE DE LA CATEGORÍA -->
 
 {% empty %}
@@ -7087,6 +7103,7 @@ if ('serviceWorker' in navigator) {
 }
 
 const categoriaInicial = "{{ categoria_seleccionada|default:''|escapejs }}";
+const pestañaCategoriaInicial = "{{ pestaña_categoria|default:'posiciones'|escapejs }}";
 const torneoInicial = "{{ torneo_seleccionado.id|default:'' }}";
 
 function toggleMenuPrincipal() {
@@ -7156,6 +7173,7 @@ function abrirCategoriaSelect(categoria) {
     if (!categoria) return;
     const params = new URLSearchParams(window.location.search);
     params.set('categoria', categoria);
+    params.delete('tab');
     if (torneoInicial) {
         params.set('torneo', torneoInicial);
     }
@@ -7353,6 +7371,12 @@ function mostrarTabCategoria(idCategoria, tab, boton) {
     });
 
     const seleccionada = categoria.querySelector('.tab-content[data-tab="' + tab + '"]');
+    if (!seleccionada && categoriaInicial) {
+        const params = new URLSearchParams(window.location.search);
+        params.set('tab', tab);
+        window.location.href = window.location.pathname + '?' + params.toString() + '#categoria-detalle';
+        return;
+    }
     if (seleccionada) {
         seleccionada.classList.add('active');
     }
@@ -7513,7 +7537,7 @@ document.addEventListener('DOMContentLoaded', function() {
         if (categoriaCargada) {
             categoriaCargada.style.display = 'block';
             categoriaCargada.classList.add('vista-tablas');
-            activarPrimeraPestana(categoriaCargada);
+            activarTabPorNombre(categoriaCargada, pestañaCategoriaInicial);
             window.scrollTo({ top: 0, behavior: 'auto' });
             return;
         }

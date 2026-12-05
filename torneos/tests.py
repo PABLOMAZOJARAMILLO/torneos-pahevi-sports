@@ -6183,6 +6183,71 @@ class FixtureProgramacionBalanceadaTests(TestCase):
         self.assertFalse(estructura["mostrar_grupos"])
         self.assertNotIn("Grupo A", tarjeta)
 
+    @override_settings(STORAGES={
+        "default": {"BACKEND": "django.core.files.storage.FileSystemStorage"},
+        "staticfiles": {"BACKEND": "django.contrib.staticfiles.storage.StaticFilesStorage"},
+    })
+    def test_panel_carga_primero_solo_posiciones_y_luego_otras_pestanas(self):
+        Partido.objects.create(
+            categoria=self.categoria,
+            equipo_local=self.equipos[0],
+            equipo_visitante=self.equipos[1],
+            fecha=date.today(), hora=time(16), cancha="Principal",
+            estado="FINALIZADO", estadisticas_validadas=True,
+            goles_local=2, goles_visitante=1,
+            numero_fecha="1", grupo="A", fase="GRUPOS",
+        )
+        self.client.force_login(self.admin)
+        session = self.client.session
+        session["torneo_id"] = self.torneo.id
+        session.save()
+
+        ligera = construir_estructura(
+            self.torneo, solo_posiciones=True, categoria_nombre=self.categoria.nombre
+        )[self.categoria.nombre]
+        completa = construir_estructura(self.torneo)[self.categoria.nombre]
+        self.assertEqual(ligera["grupos"]["A"]["tabla"], completa["grupos"]["A"]["tabla"])
+        self.assertEqual(ligera["mostrar_grupos"], completa["mostrar_grupos"])
+
+        with patch("torneos.views.construir_estadisticas_foraneos") as estadisticas_foraneos:
+            respuesta = self.client.get("/", {"categoria": self.categoria.nombre})
+        estadisticas_foraneos.assert_not_called()
+        self.assertEqual(respuesta.status_code, 200)
+        self.assertContains(respuesta, 'data-tab="posiciones"')
+        self.assertNotContains(respuesta, 'data-tab="goleadores"')
+        self.assertNotContains(respuesta, '<div class="tab-content" data-tab="fase1">')
+        self.assertNotContains(respuesta, '<div class="tab-content" data-tab="finales">')
+        self.assertNotContains(respuesta, '<div class="tab-content" data-tab="equipos">')
+
+        respuesta = self.client.get("/", {"categoria": self.categoria.nombre, "tab": "goleadores"})
+        self.assertEqual(respuesta.status_code, 200)
+        self.assertContains(respuesta, 'data-tab="goleadores"')
+        self.assertNotContains(respuesta, '<div class="tab-content" data-tab="finales">')
+        self.assertNotContains(respuesta, '<div class="tab-content" data-tab="equipos">')
+
+    @override_settings(STORAGES={
+        "default": {"BACKEND": "django.core.files.storage.FileSystemStorage"},
+        "staticfiles": {"BACKEND": "django.contrib.staticfiles.storage.StaticFilesStorage"},
+    })
+    def test_panel_de_partidos_abre_posiciones_ligeras_en_cualquier_categoria(self):
+        otra_categoria = Categoria.objects.create(
+            nombre="Plus 50", edad_minima=50, edad_maxima=80, torneo=self.torneo
+        )
+        self.client.force_login(self.admin)
+        session = self.client.session
+        session["torneo_id"] = self.torneo.id
+        session.save()
+
+        for categoria in (self.categoria, otra_categoria):
+            respuesta = self.client.get("/", {
+                "torneo": self.torneo.id,
+                "categoria": categoria.nombre,
+            })
+            self.assertEqual(respuesta.status_code, 200)
+            self.assertEqual(list(respuesta.context["estructura"]), [categoria.nombre])
+            self.assertContains(respuesta, 'data-tab="posiciones"')
+            self.assertNotContains(respuesta, '<div class="tab-content" data-tab="equipos">')
+
     def test_panel_mantiene_grupos_si_categoria_tiene_dos_o_mas(self):
         partido_a = Partido.objects.create(
             categoria=self.categoria,

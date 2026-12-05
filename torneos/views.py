@@ -2182,18 +2182,21 @@ def marcar_foraneos_no_habilitados(jugadores, bloqueados):
     return jugadores
 
 
-def construir_estructura(torneo=None):
+def construir_estructura(torneo=None, *, solo_posiciones=False, categoria_nombre=None):
     estructura = {}
 
     categorias = Categoria.objects.all().order_by("nombre")
     if torneo:
         categorias = categorias.filter(torneo=torneo)
+    if categoria_nombre:
+        categorias = categorias.filter(nombre=categoria_nombre)
 
     for categoria in categorias:
         estructura[categoria.nombre] = estructura_base_categoria()
         estructura[categoria.nombre]["controlar_foraneos"] = categoria.controlar_foraneos
         estructura[categoria.nombre]["porcentaje_foraneos"] = categoria.porcentaje_minimo_foraneos
-        estructura[categoria.nombre]["foraneos"] = construir_estadisticas_foraneos(categoria)
+        if not solo_posiciones:
+            estructura[categoria.nombre]["foraneos"] = construir_estadisticas_foraneos(categoria)
 
     partidos = Partido.objects.select_related(
         "categoria",
@@ -2209,8 +2212,11 @@ def construir_estructura(torneo=None):
     )
     if torneo:
         partidos = partidos.filter(categoria__torneo=torneo)
+    if categoria_nombre:
+        partidos = partidos.filter(categoria__nombre=categoria_nombre)
 
     columnas_por_categoria = defaultdict(list)
+    grupos_fase_1_por_categoria = defaultdict(set)
 
     for partido in partidos:
         categoria = partido.categoria.nombre
@@ -2234,13 +2240,15 @@ def construir_estructura(torneo=None):
         datos_grupo["fechas"][fecha].append(partido)
 
         if partido.fase == "GRUPOS":
-            estructura[categoria]["partidos_por_fecha"].setdefault(fecha, [])
-            estructura[categoria]["partidos_por_fecha"][fecha].append({
-                "grupo": grupo,
-                "partido": partido,
-                "escudo_local": escudo_url(partido.equipo_local),
-                "escudo_visitante": escudo_url(partido.equipo_visitante),
-            })
+            grupos_fase_1_por_categoria[categoria].add(grupo)
+            if not solo_posiciones:
+                estructura[categoria]["partidos_por_fecha"].setdefault(fecha, [])
+                estructura[categoria]["partidos_por_fecha"][fecha].append({
+                    "grupo": grupo,
+                    "partido": partido,
+                    "escudo_local": escudo_url(partido.equipo_local),
+                    "escudo_visitante": escudo_url(partido.equipo_visitante),
+                })
 
         for equipo in [partido.equipo_local, partido.equipo_visitante]:
             if equipo:
@@ -2418,6 +2426,11 @@ def construir_estructura(torneo=None):
         datos_categoria["tabla_general_tiene_ajuste_administrativo"] = any(
             equipo["ajuste_puntos"] for equipo in datos_categoria["tabla_general_mata_mata"]
         )
+
+    if solo_posiciones:
+        for categoria, datos_categoria in estructura.items():
+            datos_categoria["mostrar_grupos"] = len(grupos_fase_1_por_categoria[categoria]) > 1
+        return estructura
 
     goleadores_temp = defaultdict(lambda: defaultdict(lambda: {
         "jugador": "",
@@ -3541,13 +3554,21 @@ def panel_principal(request):
         categorias = categorias.filter(torneo=torneo)
 
     if categoria_seleccionada:
-        estructura_total = construir_estructura(torneo)
+        pestaña_categoria = request.GET.get("tab", "posiciones").strip().lower()
+        if pestaña_categoria not in {"posiciones", "goleadores", "valla", "tarjetas", "foraneos", "fase1", "finales", "equipos"}:
+            pestaña_categoria = "posiciones"
+        estructura_total = construir_estructura(
+            torneo,
+            solo_posiciones=pestaña_categoria == "posiciones",
+            categoria_nombre=categoria_seleccionada,
+        )
         estructura = {
             nombre: datos
             for nombre, datos in estructura_total.items()
             if nombre == categoria_seleccionada
         }
     else:
+        pestaña_categoria = "posiciones"
         estructura = {
             categoria.nombre: estructura_base_categoria()
             for categoria in categorias
@@ -3651,6 +3672,7 @@ def panel_principal(request):
         "organizador_portal_id": torneo.organizador_id,
         "categorias_menu": categorias,
         "categoria_seleccionada": categoria_seleccionada,
+        "pestaña_categoria": pestaña_categoria,
         "renderizar_categorias_detalle": bool(categoria_seleccionada),
         "partidos_portada": partidos_portada,
         "partidos_resultados": partidos_resultados,
