@@ -3554,9 +3554,15 @@ def panel_principal(request):
         categorias = categorias.filter(torneo=torneo)
 
     if categoria_seleccionada:
-        pestaña_categoria = request.GET.get("tab", "posiciones").strip().lower()
+        pestaña_solicitada = request.GET.get("tab", "").strip().lower()
+        fase_final_iniciada = Partido.objects.filter(
+            categoria__torneo=torneo,
+            categoria__nombre=categoria_seleccionada,
+            fase__in=["CUARTOS", "SEMIFINAL", "TERCER_PUESTO", "FINAL"],
+        ).exists()
+        pestaña_categoria = pestaña_solicitada or ("finales" if fase_final_iniciada else "posiciones")
         if pestaña_categoria not in {"posiciones", "goleadores", "valla", "tarjetas", "foraneos", "fase1", "finales", "equipos"}:
-            pestaña_categoria = "posiciones"
+            pestaña_categoria = "finales" if fase_final_iniciada else "posiciones"
         estructura_total = construir_estructura(
             torneo,
             solo_posiciones=pestaña_categoria == "posiciones",

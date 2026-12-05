@@ -6248,6 +6248,37 @@ class FixtureProgramacionBalanceadaTests(TestCase):
             self.assertContains(respuesta, 'data-tab="posiciones"')
             self.assertNotContains(respuesta, '<div class="tab-content" data-tab="equipos">')
 
+    @override_settings(STORAGES={
+        "default": {"BACKEND": "django.core.files.storage.FileSystemStorage"},
+        "staticfiles": {"BACKEND": "django.contrib.staticfiles.storage.StaticFilesStorage"},
+    })
+    def test_categoria_en_fase_final_abre_finales_pero_permita_ver_posiciones(self):
+        otra_categoria = Categoria.objects.create(
+            nombre="Plus 50", edad_minima=50, edad_maxima=80, torneo=self.torneo
+        )
+        Partido.objects.create(
+            categoria=self.categoria,
+            equipo_local=self.equipos[0], equipo_visitante=self.equipos[1],
+            fecha=date.today(), hora=time(16),
+            fase="CUARTOS", numero_fecha="CUARTOS #1",
+        )
+        self.client.force_login(self.admin)
+        session = self.client.session
+        session["torneo_id"] = self.torneo.id
+        session.save()
+
+        finales = self.client.get("/", {"categoria": self.categoria.nombre})
+        self.assertEqual(finales.context["pestaña_categoria"], "finales")
+        self.assertContains(finales, '<div class="tab-content" data-tab="finales">')
+        self.assertNotContains(finales, '<div class="tab-content active" data-tab="posiciones">')
+
+        posiciones = self.client.get("/", {"categoria": self.categoria.nombre, "tab": "posiciones"})
+        self.assertEqual(posiciones.context["pestaña_categoria"], "posiciones")
+        self.assertContains(posiciones, '<div class="tab-content active" data-tab="posiciones">')
+
+        fase_grupos = self.client.get("/", {"categoria": otra_categoria.nombre})
+        self.assertEqual(fase_grupos.context["pestaña_categoria"], "posiciones")
+
     def test_panel_mantiene_grupos_si_categoria_tiene_dos_o_mas(self):
         partido_a = Partido.objects.create(
             categoria=self.categoria,
