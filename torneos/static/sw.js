@@ -1,6 +1,15 @@
-const CACHE_VERSION = 'pahevi-offline-v1';
-const PRECACHE = ['/', '/?portal=1', '/ingresar/', '/manifest.webmanifest',
+const CACHE_VERSION = 'pahevi-offline-v2';
+const PRECACHE = ['/manifest.webmanifest',
   '/static/torneos/img/icono-192.png', '/static/torneos/img/icono-512.png'];
+const OFFLINE_HTML = '<!doctype html><html lang="es"><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Sin conexión</title><style>body{font-family:Arial;background:#07111f;color:white;padding:32px}h1{color:#00ff66}a{color:#00ff66}</style><h1>Sin conexión</h1><p>No cambiamos de torneo. Abre un partido que ya hayas visitado para registrar datos pendientes y vuelve a intentarlo cuando regrese la señal.</p><p><a href="/planillero/partidos/">Mis partidos guardados</a></p></html>';
+
+function paginaOffline() {
+  return new Response(OFFLINE_HTML, {headers: {'Content-Type': 'text/html; charset=utf-8'}});
+}
+
+function paginaDelPlanillero(pathname) {
+  return pathname === '/planillero/partidos/' || /^\/partido\/\d+\/editor-movil\/$/.test(pathname);
+}
 
 self.addEventListener('install', (event) => {
   event.waitUntil(caches.open(CACHE_VERSION)
@@ -21,13 +30,18 @@ self.addEventListener('fetch', (event) => {
   if (url.origin !== self.location.origin) return;
 
   if (request.mode === 'navigate') {
+    const llave = new Request(url.origin + url.pathname);
     event.respondWith(fetch(request).then((response) => {
-      if (response.ok) caches.open(CACHE_VERSION).then((cache) => cache.put(request, response.clone()));
+      if (response.ok && paginaDelPlanillero(url.pathname)) {
+        event.waitUntil(caches.open(CACHE_VERSION).then((cache) => cache.put(llave, response.clone())));
+      }
       return response;
-    }).catch(async () => (await caches.match(request)) || (await caches.match('/')) || new Response(
-      '<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Sin conexión</title><style>body{font-family:Arial;background:#07111f;color:white;padding:32px}h1{color:#00ff66}</style><h1>Sin conexión</h1><p>Abre nuevamente cuando vuelva la señal. Las páginas visitadas previamente quedan disponibles.</p>',
-      {headers: {'Content-Type': 'text/html; charset=utf-8'}}
-    )));
+    }).catch(async () => {
+      if (paginaDelPlanillero(url.pathname)) {
+        return (await caches.match(llave)) || paginaOffline();
+      }
+      return paginaOffline();
+    }));
     return;
   }
 

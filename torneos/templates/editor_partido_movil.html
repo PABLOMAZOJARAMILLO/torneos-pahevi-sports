@@ -57,6 +57,16 @@
             margin: 0 0 6px 0;
             text-transform: uppercase;
         }
+        .estado-sincronizacion {
+            background: #173047;
+            border: 1px solid #e6b93c;
+            border-radius: 10px;
+            padding: 8px 10px;
+            margin: 5px 0;
+            font-size: 12px;
+            line-height: 1.35;
+        }
+        .estado-sincronizacion[hidden] { display: none; }
         .marcador-card-editor {
             background: white;
             color: #0b1b35;
@@ -891,6 +901,7 @@
             </a>
         </div>
         <div class="titulo">Editor móvil del partido</div>
+        <div class="estado-sincronizacion" data-estado-sincronizacion role="status" aria-live="polite" hidden></div>
 
         <div class="marcador-card-editor">
             <div class="equipos-editor">
@@ -2304,6 +2315,182 @@ document.addEventListener('DOMContentLoaded', function() {
     activarHashInicial();
     guardarContextoPanelEditor();
 });
+</script>
+<script>
+(function() {
+    const partidoId = '{{ partido.id }}';
+    if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(function() {});
+    const usuarioId = '{{ request.user.id }}';
+    const claveCola = 'pahevi-editor-pendientes-v1-' + usuarioId + '-' + partidoId;
+    const urlSincronizar = '{% url "sincronizar_accion_editor" partido.id %}';
+    const estado = document.querySelector('[data-estado-sincronizacion]');
+    const accionesAdmitidas = [
+        '/guardar-info-movil/', '/agregar-gol-movil/', '/agregar-tarjeta-movil/',
+        '/agregar-tarjeta-cuerpo-tecnico/', '/guardar-alineacion-movil/',
+        '/agregar-alineacion-movil/', '/agregar-sustitucion-movil/'
+    ];
+    let sincronizando = false;
+    let ultimoError = '';
+
+    function pendientes() {
+        try {
+            const valor = JSON.parse(localStorage.getItem(claveCola) || '[]');
+            return Array.isArray(valor) ? valor : [];
+        } catch (error) {
+            ultimoError = 'No se pudo leer la cola de este celular. No borres los datos de la aplicación.';
+            return [];
+        }
+    }
+
+    function mostrarEstado() {
+        const cola = pendientes();
+        if (!estado) return;
+        estado.hidden = !cola.length && !ultimoError && navigator.onLine;
+        if (estado.hidden) return;
+        const resumen = cola.length ? cola.length + ' anotación(es) pendiente(s) en este celular.' : 'Sin conexión.';
+        estado.textContent = resumen + (sincronizando ? ' Enviando…' : '')
+            + (ultimoError ? ' ' + ultimoError : '')
+            + (!navigator.onLine ? ' Se enviarán al volver la señal.' : '');
+    }
+
+    function minutoVisible() {
+        const reloj = document.querySelector('[data-reloj-tiempo]');
+        const valor = reloj ? Number.parseInt(reloj.textContent, 10) : NaN;
+        return Number.isFinite(valor) ? String(Math.min(Math.max(valor, 0), 300)) : '';
+    }
+
+    function csrfActual() {
+        const coincidencia = document.cookie.match(/(?:^|; )csrftoken=([^;]+)/);
+        return coincidencia ? decodeURIComponent(coincidencia[1]) :
+            (document.querySelector('input[name="csrfmiddlewaretoken"]')?.value || '');
+    }
+
+    function esCierre(accion) {
+        return accion.destino.endsWith('/guardar-info-movil/')
+            && accion.datos.some(([nombre, valor]) => nombre === 'estado' && valor === 'FINALIZADO');
+    }
+
+    function colaOrdenada() {
+        const cola = pendientes();
+        return cola.filter(accion => !esCierre(accion)).concat(cola.filter(esCierre));
+    }
+
+    async function sincronizar() {
+        if (sincronizando || !navigator.onLine || !pendientes().length) {
+            mostrarEstado();
+            return;
+        }
+        sincronizando = true;
+        ultimoError = '';
+        mostrarEstado();
+        let guardadas = 0;
+        try {
+            for (const accion of colaOrdenada()) {
+                const cuerpo = new URLSearchParams({
+                    clave: accion.clave,
+                    usuario_id: usuarioId,
+                    destino: accion.destino,
+                    datos: JSON.stringify(accion.datos),
+                    csrfmiddlewaretoken: csrfActual()
+                });
+                const respuesta = await fetch(urlSincronizar, {
+                    method: 'POST', body: cuerpo, credentials: 'same-origin',
+                    headers: {'X-CSRFToken': csrfActual(), 'Accept': 'application/json'},
+                    cache: 'no-store'
+                });
+                if (!respuesta.headers.get('content-type')?.includes('application/json')) {
+                    ultimoError = 'La sesión puede haber terminado. Inicia sesión y abre este partido para reintentar.';
+                    break;
+                }
+                const resultado = await respuesta.json();
+                if (!respuesta.ok || !resultado.guardado) {
+                    ultimoError = resultado.error || 'El servidor no confirmó la anotación. Revisa el partido antes de reintentar.';
+                    break;
+                }
+                const colaActual = pendientes();
+                localStorage.setItem(claveCola, JSON.stringify(colaActual.filter(item => item.clave !== accion.clave)));
+                if (accion.destino.endsWith('/guardar-alineacion-movil/')) {
+                    const equipo = accion.datos.find(([nombre]) => nombre === 'equipo');
+                    if (equipo) {
+                        const claveBorrador = 'borrador-alineacion-' + partidoId + '-' + equipo[1];
+                        try {
+                            const borrador = JSON.parse(localStorage.getItem(claveBorrador) || 'null');
+                            if (borrador && borrador.guardadoEn <= accion.creadaEn) localStorage.removeItem(claveBorrador);
+                        } catch (error) { /* El borrador permanece para revisión manual. */ }
+                    }
+                }
+                guardadas += 1;
+                mostrarEstado();
+            }
+        } catch (error) {
+            ultimoError = 'No hubo confirmación del servidor. Los pendientes siguen guardados aquí.';
+        } finally {
+            sincronizando = false;
+            mostrarEstado();
+            if (guardadas && !pendientes().length) window.location.reload();
+        }
+    }
+
+    document.addEventListener('submit', function(evento) {
+        const formulario = evento.target;
+        if (!(formulario instanceof HTMLFormElement) || formulario.method.toUpperCase() !== 'POST') return;
+        const destino = new URL(formulario.action, window.location.href).pathname;
+        const permitida = accionesAdmitidas.some(sufijo => destino.endsWith(sufijo));
+        if (!permitida) {
+            if (!navigator.onLine) {
+                evento.preventDefault();
+                evento.stopImmediatePropagation();
+                window.alert('Esta acción necesita conexión. Las anotaciones pendientes siguen guardadas en este celular.');
+            }
+            return;
+        }
+        evento.preventDefault();
+        evento.stopImmediatePropagation();
+        if (!formulario.reportValidity()) return;
+        guardarContextoPanelEditor();
+        const datos = new FormData(formulario);
+        if (destino.endsWith('/guardar-info-movil/')) {
+            const local = formulario.querySelector('input[name="goles_local"]');
+            const visitante = formulario.querySelector('input[name="goles_visitante"]');
+            if (local && visitante && local.value === local.defaultValue && visitante.value === visitante.defaultValue) {
+                datos.set('_offline_preservar_marcador', '1');
+            }
+        }
+        const boton = evento.submitter;
+        if (boton?.name) datos.append(boton.name, boton.value);
+        const minuto = formulario.querySelector('input[name="minuto"]');
+        if (minuto && !minuto.value && minutoVisible()) {
+            datos.set('minuto', minutoVisible());
+        }
+        const accion = {
+            clave: crypto.randomUUID(), destino: destino,
+            creadaEn: Date.now(),
+            datos: Array.from(datos.entries()).map(([nombre, valor]) => [nombre, String(valor)])
+        };
+        try {
+            const cola = pendientes();
+            cola.push(accion);
+            localStorage.setItem(claveCola, JSON.stringify(cola));
+        } catch (error) {
+            ultimoError = 'No hay espacio para guardar la anotación. No salgas de esta pantalla.';
+            mostrarEstado();
+            window.alert(ultimoError);
+            return;
+        }
+        ultimoError = '';
+        mostrarEstado();
+        sincronizar();
+    }, true);
+
+    window.addEventListener('online', sincronizar);
+    window.addEventListener('offline', mostrarEstado);
+    document.addEventListener('visibilitychange', function() {
+        if (document.visibilityState === 'visible') sincronizar();
+    });
+    window.setInterval(function() { if (pendientes().length) sincronizar(); }, 15000);
+    mostrarEstado();
+    sincronizar();
+})();
 </script>
 </body>
 </html>

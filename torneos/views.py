@@ -2,6 +2,7 @@ from collections import defaultdict
 import base64
 import csv
 import hashlib
+import json
 import logging
 from io import BytesIO
 from types import SimpleNamespace
@@ -21,13 +22,13 @@ from django.contrib.auth.forms import PasswordChangeForm
 from django.contrib.auth.models import User
 from django.contrib.auth.decorators import login_required, user_passes_test
 from django.contrib.auth.views import LoginView
-from django.http import FileResponse, HttpResponse, HttpResponseForbidden, JsonResponse
+from django.http import FileResponse, HttpResponse, HttpResponseForbidden, JsonResponse, QueryDict
 from django.core.files.base import ContentFile
 from django.core.files.storage import default_storage
-from django.db import connection, transaction
+from django.db import IntegrityError, connection, transaction
 from django.db.models import Case, Count, DateField, F, IntegerField, Prefetch, Q, Sum, TimeField, Value, When
 from django.shortcuts import render, redirect, get_object_or_404
-from django.urls import reverse
+from django.urls import resolve, reverse
 from django.contrib.staticfiles import finders
 from django.template.loader import render_to_string
 from django.templatetags.static import static
@@ -41,7 +42,7 @@ from openpyxl import Workbook, load_workbook
 from openpyxl.styles import Alignment, Font, PatternFill
 
 from .forms import TorneoForm, OrganizadorForm, CategoriaForm, ReglaEdadCategoriaFormSet, ReemplazoJugadorForm, DocumentoForm, PlanillaJuegoUploadForm, EquipoForm, EquipoDelegadoForm, EquipoFotosCuerpoTecnicoDelegadoForm, EquipoReinscripcionForm, JugadorForm, JugadorDelegadoForm, JugadorFotoDelegadoForm, PartidoForm, PartidoProgramacionForm, AdminTorneoForm, AdminOrganizadorForm, CrearAdminOrganizadorForm
-from .models import Torneo, Organizador, Categoria, Documento, Equipo, Partido, Gol, CobroPenal, Tarjeta, TarjetaCuerpoTecnico, Jugador, ReemplazoJugador, AlineacionPartido, EntregaAlineacionPartido, SustitucionPartido, IncidenciaReglaEdad, ReglaEdadCategoria, AdminTorneo, AdminOrganizador, RegistroActividad, VisitaPublicaDiaria, SolicitudValidacion, limpiar_ruta_cloudinary, normalizar_nombre_persona
+from .models import Torneo, Organizador, Categoria, Documento, Equipo, Partido, Gol, CobroPenal, Tarjeta, TarjetaCuerpoTecnico, Jugador, ReemplazoJugador, AlineacionPartido, EntregaAlineacionPartido, SustitucionPartido, AccionSinConexionPartido, IncidenciaReglaEdad, ReglaEdadCategoria, AdminTorneo, AdminOrganizador, RegistroActividad, VisitaPublicaDiaria, SolicitudValidacion, limpiar_ruta_cloudinary, normalizar_nombre_persona
 from .media_cleanup import nombres_imagenes_instancias, programar_limpieza_imagenes
 from .planillas_pdf import generar_planilla_juego_pdf, nombre_archivo_planilla
 from .templatetags.texto_limpio import etiqueta_fecha
@@ -5366,11 +5367,54 @@ def _partidos_equipo_antes(partido, equipo):
     ).order_by("fecha", "hora", "id")
 
 
+def _sanciones_rojas_pendientes_torneo_anterior(partido, equipo, partidos_previos):
+    torneo_anterior_id = partido.categoria.torneo.torneo_anterior_sanciones_id
+    if not torneo_anterior_id:
+        return {}
+    jugadores = list(Jugador.objects.filter(equipo=equipo, estado="ACTIVO"))
+    por_cedula = {jugador.cedula.strip(): jugador for jugador in jugadores if jugador.cedula.strip()}
+    if not por_cedula:
+        return {}
+    tarjetas = Tarjeta.objects.filter(
+        partido__categoria__torneo_id=torneo_anterior_id,
+        partido__categoria__nombre__iexact=partido.categoria.nombre,
+        partido__estado__in=ESTADOS_PARTIDO_CERRADO,
+        partido__estadisticas_validadas=True,
+        jugador__cedula__in=por_cedula.keys(),
+        tipo="ROJA",
+    ).select_related("partido", "jugador", "equipo").order_by("partido__fecha", "partido__hora", "partido_id")
+    cumplidos_nuevo = len(partidos_previos)
+    sancionados = {}
+    for tarjeta in tarjetas:
+        origen = tarjeta.partido
+        posteriores_origen = Partido.objects.filter(
+            categoria=origen.categoria,
+            estado__in=ESTADOS_PARTIDO_CERRADO,
+            estadisticas_validadas=True,
+        ).filter(Q(equipo_local=tarjeta.equipo) | Q(equipo_visitante=tarjeta.equipo)).filter(
+            Q(fecha__gt=origen.fecha) |
+            Q(fecha=origen.fecha, hora__gt=origen.hora) |
+            Q(fecha=origen.fecha, hora=origen.hora, id__gt=origen.id)
+        ).count()
+        fechas = 1 if tarjeta.origen_roja == "DOBLE_AMARILLA" else 2
+        if fechas - posteriores_origen - cumplidos_nuevo <= 0:
+            continue
+        jugador = por_cedula.get(tarjeta.jugador.cedula.strip())
+        if jugador:
+            sancionados[jugador.id] = {
+                "equipo_id": equipo.id,
+                "motivo": "roja pendiente del torneo anterior",
+                "partido_origen": origen,
+            }
+    return sancionados
+
+
 def _jugadores_sancionados_por_tarjetas(partido):
     sancionados = {}
 
     for equipo in [partido.equipo_local, partido.equipo_visitante]:
         partidos_previos = list(_partidos_equipo_antes(partido, equipo))
+        sancionados.update(_sanciones_rojas_pendientes_torneo_anterior(partido, equipo, partidos_previos))
         if not partidos_previos:
             continue
 
@@ -5868,6 +5912,95 @@ def editor_partido_movil(request, partido_id):
     })
 
 
+ACCIONES_EDITOR_SIN_CONEXION = {
+    'guardar_info_partido_movil',
+    'agregar_gol_movil',
+    'agregar_tarjeta_movil',
+    'agregar_tarjeta_cuerpo_tecnico_movil',
+    'guardar_alineacion_masiva_movil',
+    'agregar_alineacion_movil',
+    'agregar_sustitucion_movil',
+}
+
+
+class AccionEditorRechazada(Exception):
+    pass
+
+
+@login_required
+@require_POST
+def sincronizar_accion_editor(request, partido_id):
+    """Aplica una anotación una sola vez aunque el celular reintente el envío."""
+    partido = get_object_or_404(Partido, id=partido_id)
+
+    try:
+        clave = uuid.UUID(request.POST.get('clave', ''))
+        usuario_id = int(request.POST.get('usuario_id', ''))
+        datos_json = request.POST.get('datos', '')
+        datos = json.loads(datos_json)
+        destino = request.POST.get('destino', '')
+    except (ValueError, TypeError, json.JSONDecodeError):
+        return JsonResponse({'error': 'La anotación pendiente tiene datos inválidos.'}, status=400)
+    if usuario_id != request.user.id:
+        return JsonResponse({'error': 'Esta anotación pertenece a otra cuenta.'}, status=403)
+    if not isinstance(datos, list) or len(datos) > 500 or len(datos_json) > 100000:
+        return JsonResponse({'error': 'La anotación pendiente es demasiado grande.'}, status=400)
+    if not destino.startswith('/') or destino.startswith('//') or '?' in destino or '#' in destino:
+        return JsonResponse({'error': 'Destino de anotación inválido.'}, status=400)
+    try:
+        ruta = resolve(destino)
+    except Exception:
+        return JsonResponse({'error': 'Destino de anotación desconocido.'}, status=400)
+    if ruta.url_name not in ACCIONES_EDITOR_SIN_CONEXION or ruta.kwargs.get('partido_id') != partido.id:
+        return JsonResponse({'error': 'Esta acción no admite sincronización automática.'}, status=400)
+    if any(not isinstance(item, list) or len(item) != 2 or not all(isinstance(valor, str) for valor in item) for item in datos):
+        return JsonResponse({'error': 'Campos de anotación inválidos.'}, status=400)
+    campos = {nombre: valor for nombre, valor in datos}
+    obligatorios = {
+        'agregar_gol_movil': ('equipo', 'jugador'),
+        'agregar_tarjeta_movil': ('equipo', 'jugador', 'tipo'),
+        'agregar_sustitucion_movil': ('equipo', 'jugador_entra', 'jugador_sale', 'dorsal_entra'),
+        'agregar_tarjeta_cuerpo_tecnico_movil': ('destinatario', 'tipo'),
+    }.get(ruta.url_name, ())
+    if any(not campos.get(nombre) for nombre in obligatorios):
+        return JsonResponse({'error': 'Faltan datos obligatorios. La anotación permanece pendiente.'}, status=422)
+
+    existente = AccionSinConexionPartido.objects.filter(clave=clave).first()
+    if existente:
+        if existente.partido_id != partido.id or existente.usuario_id != request.user.id or existente.accion != ruta.url_name:
+            return JsonResponse({'error': 'Identificador de anotación en conflicto.'}, status=409)
+        return JsonResponse({'guardado': True, 'repetido': True})
+    if not puede_diligenciar_partido(request.user, partido):
+        return JsonResponse({'error': 'Ya no tienes permiso para editar este partido.'}, status=403)
+
+    try:
+        with transaction.atomic():
+            AccionSinConexionPartido.objects.create(
+                clave=clave, partido=partido, usuario=request.user, accion=ruta.url_name,
+            )
+            datos_originales = request._post
+            try:
+                request._post = QueryDict('', mutable=True)
+                for nombre, valor in datos:
+                    request._post.appendlist(nombre, valor)
+                respuesta = ruta.func(request, **ruta.kwargs)
+            finally:
+                request._post = datos_originales
+
+            mensajes = list(messages.get_messages(request))
+            errores = [str(mensaje) for mensaje in mensajes if mensaje.level >= messages.ERROR]
+            if errores or not 300 <= respuesta.status_code < 400:
+                raise AccionEditorRechazada(errores[0] if errores else 'No se pudo confirmar la anotación.')
+    except IntegrityError:
+        existente = AccionSinConexionPartido.objects.filter(clave=clave).first()
+        if existente and existente.partido_id == partido.id and existente.usuario_id == request.user.id and existente.accion == ruta.url_name:
+            return JsonResponse({'guardado': True, 'repetido': True})
+        return JsonResponse({'error': 'No se pudo verificar la anotación.'}, status=409)
+    except AccionEditorRechazada as error:
+        return JsonResponse({'error': str(error)}, status=422)
+    return JsonResponse({'guardado': True, 'repetido': False})
+
+
 @login_required
 @require_POST
 def guardar_info_partido_movil(request, partido_id):
@@ -5885,8 +6018,9 @@ def guardar_info_partido_movil(request, partido_id):
             return redirect(_url_editor_partido(request, partido, "resultado"))
 
     minimo_goles = None if es_editor_torneo(request.user) else 0
-    partido.goles_local = entero_post(request, 'goles_local', 0, minimo_goles)
-    partido.goles_visitante = entero_post(request, 'goles_visitante', 0, minimo_goles)
+    if request.POST.get('_offline_preservar_marcador') != '1':
+        partido.goles_local = entero_post(request, 'goles_local', 0, minimo_goles)
+        partido.goles_visitante = entero_post(request, 'goles_visitante', 0, minimo_goles)
     estado_solicitado = request.POST.get('estado') or partido.estado
     if estado_solicitado == "WO" and partido.goles_local == partido.goles_visitante:
         messages.error(request, "Para registrar un W.O. indica un marcador con ganador, por ejemplo 3-0 o 0-3.")
@@ -5927,6 +6061,12 @@ def guardar_info_partido_movil(request, partido_id):
         else:
             partido.ajuste_puntos_local = entero_post(request, 'ajuste_puntos_local', 0)
             partido.ajuste_puntos_visitante = entero_post(request, 'ajuste_puntos_visitante', 0)
+    if partido.estado == "FINALIZADO":
+        if partido.inicio_en_vivo and not partido.cronometro_pausado:
+            _pausar_cronometro(partido)
+        partido.inicio_en_vivo = None
+        partido.cronometro_pausado = True
+        partido.periodo_en_vivo = "FIN"
     partido.save()
     _marcar_estadisticas_pendientes(partido, request.user)
 
@@ -11178,7 +11318,7 @@ def partido_live(request, partido_id):
     )
     eventos_live_grupos = _agrupar_eventos_resumen_live(eventos_live)
 
-    return render(request, "partido_live.html", {
+    respuesta = render(request, "partido_live.html", {
         "partido": partido,
         "escudo_local": escudo_url(partido.equipo_local),
         "escudo_visitante": escudo_url(partido.equipo_visitante),
@@ -11209,6 +11349,8 @@ def partido_live(request, partido_id):
         "revision_live": _revision_partido_live(partido),
         "sin_puntos_ambos": partido_quedo_sin_puntos_ambos(partido),
     })
+    respuesta["Cache-Control"] = "private, no-store, max-age=0"
+    return respuesta
 def _pausar_cronometro(partido):
     if partido.inicio_en_vivo:
         diferencia = timezone.now() - partido.inicio_en_vivo

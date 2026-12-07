@@ -152,6 +152,11 @@ urlpatterns = [
         name='editor_partido_movil'
     ),
     path(
+        'partido/<int:partido_id>/sincronizar-accion/',
+        views.sincronizar_accion_editor,
+        name='sincronizar_accion_editor'
+    ),
+    path(
         'partido/<int:partido_id>/guardar-info-movil/',
         guardar_info_partido_movil,
         name='guardar_info_partido_movil'

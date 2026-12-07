@@ -279,14 +279,23 @@ def _image_from_source(source):
     return None
 
 
-def _draw_image_fit(base, source, box, padding=8):
+def _draw_image_fit(base, source, box, padding=8, allow_upscale=False):
     image = _image_from_source(source)
     if image is None:
         return
     x1, y1, x2, y2 = [int(round(value)) for value in box]
     with image:
         image = image.convert("RGBA")
-        image.thumbnail((max(1, x2 - x1 - padding), max(1, y2 - y1 - padding)), Image.Resampling.LANCZOS)
+        max_width = max(1, x2 - x1 - padding)
+        max_height = max(1, y2 - y1 - padding)
+        if allow_upscale:
+            scale = min(max_width / image.width, max_height / image.height)
+            image = image.resize(
+                (max(1, round(image.width * scale)), max(1, round(image.height * scale))),
+                Image.Resampling.LANCZOS,
+            )
+        else:
+            image.thumbnail((max_width, max_height), Image.Resampling.LANCZOS)
         canvas = Image.new("RGBA", (x2 - x1, y2 - y1), (255, 255, 255, 255))
         canvas.paste(image, ((canvas.width - image.width) // 2, (canvas.height - image.height) // 2), image)
         base.paste(canvas.convert("RGB"), (x1, y1))
@@ -485,7 +494,7 @@ def generar_planilla_juego_pdf(partido, foraneos_no_disponibles=None):
         if not source:
             continue
         _cell(draw, col1, row1, col2, row2, fill=WHITE, width=2)
-        _draw_image_fit(img, source, _box(col1, row1, col2, row2))
+        _draw_image_fit(img, source, _box(col1, row1, col2, row2), allow_upscale=True)
 
     _cell(draw, 1, 5, 27, 5, _titulo_planilla(partido), fill=WHITE, font=FONT_TITLE, width=2)
 

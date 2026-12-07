@@ -41,6 +41,7 @@ class TorneoForm(forms.ModelForm):
             "estado",
             "visible_publico",
             "habilitar_auxiliar_campo",
+            "torneo_anterior_sanciones",
         ]
         widgets = {
             "fecha_inicio": forms.DateInput(attrs={"type": "date"}),
@@ -54,12 +55,24 @@ class TorneoForm(forms.ModelForm):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
+        anteriores = Torneo.objects.all()
+        if self.instance and self.instance.pk:
+            anteriores = anteriores.exclude(pk=self.instance.pk).filter(fecha_inicio__lt=self.instance.fecha_inicio)
+        self.fields["torneo_anterior_sanciones"].queryset = anteriores.order_by("-fecha_inicio")
         if not self.instance or not self.instance.pk:
             self.fields["canchas_habilitadas"].required = True
             self.fields["canchas_habilitadas"].help_text = "Registra al menos una cancha; escribe una por línea."
         if self.instance and self.instance.pk:
             self.fields.pop("fecha_inicio", None)
             self.fields.pop("fecha_fin", None)
+
+    def clean(self):
+        datos = super().clean()
+        anterior = datos.get("torneo_anterior_sanciones")
+        inicio = datos.get("fecha_inicio") or getattr(self.instance, "fecha_inicio", None)
+        if anterior and inicio and anterior.fecha_inicio >= inicio:
+            self.add_error("torneo_anterior_sanciones", "El torneo anterior debe haber comenzado antes que este.")
+        return datos
 
 
 class AdminTorneoForm(forms.ModelForm):

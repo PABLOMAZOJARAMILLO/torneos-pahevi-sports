@@ -1,6 +1,8 @@
 from datetime import date, time, timedelta
 from io import BytesIO
+import json
 import os
+import uuid
 from unittest.mock import patch
 
 from types import SimpleNamespace
@@ -18,10 +20,10 @@ from openpyxl import Workbook, load_workbook
 from PIL import Image
 
 from .forms import EquipoDelegadoForm, EquipoForm, JugadorForm, PartidoForm, PartidoProgramacionForm, TorneoForm
-from .models import AlineacionPartido, EntregaAlineacionPartido, AdminOrganizador, AdminTorneo, Categoria, CobroPenal, Documento, Equipo, Gol, IncidenciaReglaEdad, Jugador, Organizador, Partido, ReglaEdadCategoria, RegistroActividad, VisitaPublicaDiaria, SolicitudValidacion, SustitucionPartido, Tarjeta, TarjetaCuerpoTecnico, Torneo, ruta_escudo_equipo
+from .models import AlineacionPartido, EntregaAlineacionPartido, AccionSinConexionPartido, AdminOrganizador, AdminTorneo, Categoria, CobroPenal, Documento, Equipo, Gol, IncidenciaReglaEdad, Jugador, Organizador, Partido, ReglaEdadCategoria, RegistroActividad, VisitaPublicaDiaria, SolicitudValidacion, SustitucionPartido, Tarjeta, TarjetaCuerpoTecnico, Torneo, ruta_escudo_equipo
 from .middleware import AuditoriaModificacionesMiddleware
 from .media_cleanup import eliminar_imagenes_sin_referencia, nombres_imagenes_instancias
-from .planillas_pdf import _dorsal, _edad, _header_image_sources, _image_from_source, _jugadores, _team_shield_source, _draw_team_watermark, _titulo_planilla, _nombre_jugador_planilla
+from .planillas_pdf import _dorsal, _edad, _header_image_sources, _image_from_source, _draw_image_fit, _jugadores, _team_shield_source, _draw_team_watermark, _titulo_planilla, _nombre_jugador_planilla
 from .storage_backends import CloudinaryMediaStorage
 from .views import DocumentoStorageError, buscar_planilleros_excel, construir_estructura, construir_estadisticas_foraneos, construir_partidos_portada, construir_partidos_programacion, enriquecer_registros_actividad_legacy, fechas_presentes_en_programacion, foraneos_no_habilitados_fase_final, _clave_orden_evento_resumen, _equipo_turno_tanda, _minuto_evento_en_vivo, _public_id_versionado_imagen_torneo, _sincronizar_no_disponibles_por_tarjetas, etiqueta_columna_planilla, etiqueta_edad_jugador, jugadores_actuales_en_cancha, listar_imagenes_usadas, nombre_corto_jugador, nombre_resumen_jugador, puede_descargar_programacion, podios_torneo, politica_reemplazo_jugador, reglas_edad_para_frontend, subir_documento_supabase, subir_documento_torneo, tercera_fecha_iniciada, texto_edad_jugador, tabla_general_mata_mata_ida_vuelta, url_campo_imagen, url_imagen_cloudinary, validar_reglas_edad_titulares
 
@@ -74,9 +76,10 @@ class VisibilidadPublicaTorneoTests(TestCase):
 
         self.assertEqual(respuesta.status_code, 200)
         contenido = respuesta.content.decode("utf-8")
-        self.assertIn("pahevi-offline-v1", contenido)
+        self.assertIn("pahevi-offline-v2", contenido)
         self.assertIn("request.mode === 'navigate'", contenido)
-        self.assertIn("caches.match(request)", contenido)
+        self.assertIn("paginaDelPlanillero(url.pathname)", contenido)
+        self.assertNotIn("caches.match('/')", contenido)
         self.assertIn("Sin conexión", contenido)
 
     def test_enlace_directo_de_partido_oculto_no_es_publico(self):
@@ -1113,6 +1116,92 @@ class AlmacenamientoDocumentosTests(TestCase):
             subir_documento_torneo(archivo, "REGLAMENTO")
 
 
+class SincronizacionEditorSinConexionTests(TestCase):
+    def setUp(self):
+        torneo = Torneo.objects.create(nombre="Prueba offline", fecha_inicio=date(2026, 1, 1))
+        categoria = Categoria.objects.create(nombre="Libre", edad_minima=18, edad_maxima=80, torneo=torneo)
+        local = Equipo.objects.create(nombre="Local", categoria=categoria)
+        visitante = Equipo.objects.create(nombre="Visitante", categoria=categoria)
+        self.jugador = Jugador.objects.create(
+            equipo=local, nombres="Jugador de prueba", cedula="offline-1", fecha_nacimiento=date(1990, 1, 1),
+        )
+        self.partido = Partido.objects.create(
+            categoria=categoria, equipo_local=local, equipo_visitante=visitante,
+            fecha=date(2026, 6, 3), hora=time(16), estado="EN_JUEGO",
+        )
+        self.planillero = User.objects.create_user("planillero-offline", password="clave")
+        self.partido.planilleros.add(self.planillero)
+        self.client.force_login(self.planillero)
+
+    def enviar_gol(self, clave, minuto="12"):
+        return self.client.post(f"/partido/{self.partido.id}/sincronizar-accion/", {
+            "clave": str(clave),
+            "usuario_id": str(self.planillero.id),
+            "destino": f"/partido/{self.partido.id}/agregar-gol-movil/",
+            "datos": json.dumps([
+                ["equipo", str(self.jugador.equipo_id)],
+                ["jugador", str(self.jugador.id)],
+                ["cantidad", "1"], ["minuto", minuto],
+            ]),
+        })
+
+    def test_reintento_no_duplica_gol_ni_marcador(self):
+        clave = uuid.uuid4()
+        primera = self.enviar_gol(clave)
+        segunda = self.enviar_gol(clave)
+
+        self.assertEqual(primera.status_code, 200)
+        self.assertEqual(segunda.status_code, 200)
+        self.assertTrue(segunda.json()["repetido"])
+        self.assertEqual(Gol.objects.filter(partido=self.partido).count(), 1)
+        self.assertEqual(AccionSinConexionPartido.objects.filter(clave=clave).count(), 1)
+        self.partido.refresh_from_db()
+        self.assertEqual(self.partido.goles_local, 1)
+        self.partido.estado = "FINALIZADO"
+        self.partido.save(update_fields=["estado"])
+        self.assertEqual(self.enviar_gol(clave).status_code, 200)
+        self.assertEqual(Gol.objects.filter(partido=self.partido).count(), 1)
+
+    def test_resultado_pendiente_no_pisa_marcador_de_gol_sincronizado(self):
+        self.assertEqual(self.enviar_gol(uuid.uuid4()).status_code, 200)
+        respuesta = self.client.post(f"/partido/{self.partido.id}/sincronizar-accion/", {
+            "clave": str(uuid.uuid4()),
+            "usuario_id": str(self.planillero.id),
+            "destino": f"/partido/{self.partido.id}/guardar-info-movil/",
+            "datos": json.dumps([
+                ["goles_local", "0"], ["goles_visitante", "0"],
+                ["estado", "EN_JUEGO"], ["observaciones", "Dato capturado sin señal"],
+                ["_offline_preservar_marcador", "1"],
+            ]),
+        })
+
+        self.assertEqual(respuesta.status_code, 200)
+        self.partido.refresh_from_db()
+        self.assertEqual(self.partido.goles_local, 1)
+        self.assertEqual(self.partido.observaciones, "Dato capturado sin señal")
+
+    def test_rechazo_conserva_clave_disponible_para_revision(self):
+        clave = uuid.uuid4()
+        respuesta = self.enviar_gol(clave, minuto="301")
+
+        self.assertEqual(respuesta.status_code, 422)
+        self.assertFalse(Gol.objects.filter(partido=self.partido).exists())
+        self.assertFalse(AccionSinConexionPartido.objects.filter(clave=clave).exists())
+
+    def test_otra_cuenta_no_puede_enviar_anotaciones_pendientes(self):
+        self.client.force_login(User.objects.create_user("otro-usuario-offline", password="clave"))
+        respuesta = self.enviar_gol(uuid.uuid4())
+
+        self.assertEqual(respuesta.status_code, 403)
+        self.assertFalse(Gol.objects.filter(partido=self.partido).exists())
+
+    def test_editor_muestra_estado_de_pendientes(self):
+        respuesta = self.client.get(f"/partido/{self.partido.id}/editor-movil/")
+
+        self.assertContains(respuesta, 'data-estado-sincronizacion')
+        self.assertContains(respuesta, f'/partido/{self.partido.id}/sincronizar-accion/')
+
+
 class PlanillasJuegoUploadTests(TestCase):
     def setUp(self):
         self.torneo = Torneo.objects.create(nombre="Veranero", fecha_inicio=date(2026, 1, 1))
@@ -1650,6 +1739,65 @@ class SancionesTarjetasTests(TestCase):
         siguiente = self.crear_partido(8, estado="PROGRAMADO")
 
         self.assert_no_disponible_en(siguiente)
+
+    def test_roja_pendiente_se_cumple_en_torneo_siguiente_por_cedula(self):
+        origen = self.crear_partido(1)
+        origen.estadisticas_validadas = True
+        origen.save(update_fields=["estadisticas_validadas"])
+        Tarjeta.objects.create(partido=origen, jugador=self.jugador, equipo=self.equipo,
+                               tipo="ROJA", origen_roja="DIRECTA")
+        nuevo = Torneo.objects.create(nombre="Torneo siguiente", fecha_inicio=date(2026, 7, 1),
+                                      torneo_anterior_sanciones=self.torneo)
+        categoria = Categoria.objects.create(nombre="Senior", edad_minima=18, edad_maxima=60, torneo=nuevo)
+        equipo = Equipo.objects.create(nombre="Otro equipo", categoria=categoria)
+        rival = Equipo.objects.create(nombre="Rival nuevo", categoria=categoria)
+        jugador = Jugador.objects.create(equipo=equipo, nombres="Mismo jugador", cedula="100",
+                                        fecha_nacimiento=date(1990, 1, 1))
+
+        def partido(dia, estado):
+            return Partido.objects.create(categoria=categoria, equipo_local=equipo,
+                                          equipo_visitante=rival, fecha=date(2026, 7, dia),
+                                          hora=time(15), estado=estado)
+
+        primero = partido(8, "PROGRAMADO")
+        self.assertIn(jugador.id, _sincronizar_no_disponibles_por_tarjetas(primero))
+        primero.estado = "FINALIZADO"
+        primero.estadisticas_validadas = True
+        primero.save(update_fields=["estado", "estadisticas_validadas"])
+        segundo = partido(15, "PROGRAMADO")
+        self.assertIn(jugador.id, _sincronizar_no_disponibles_por_tarjetas(segundo))
+        segundo.estado = "FINALIZADO"
+        segundo.estadisticas_validadas = True
+        segundo.save(update_fields=["estado", "estadisticas_validadas"])
+        tercero = partido(22, "PROGRAMADO")
+        self.assertNotIn(jugador.id, _sincronizar_no_disponibles_por_tarjetas(tercero))
+        self.assertEqual(Tarjeta.objects.filter(partido=origen, tipo="ROJA").count(), 1)
+
+    def test_solo_se_traslada_el_saldo_de_roja_ya_cumplida_parcialmente(self):
+        origen = self.crear_partido(1)
+        origen.estadisticas_validadas = True
+        origen.save(update_fields=["estadisticas_validadas"])
+        Tarjeta.objects.create(partido=origen, jugador=self.jugador, equipo=self.equipo,
+                               tipo="ROJA", origen_roja="DIRECTA")
+        cumplido = self.crear_partido(8)
+        cumplido.estadisticas_validadas = True
+        cumplido.save(update_fields=["estadisticas_validadas"])
+        nuevo = Torneo.objects.create(nombre="Torneo posterior", fecha_inicio=date(2026, 7, 1),
+                                      torneo_anterior_sanciones=self.torneo)
+        categoria = Categoria.objects.create(nombre="Senior", edad_minima=18, edad_maxima=60, torneo=nuevo)
+        equipo = Equipo.objects.create(nombre="Equipo posterior", categoria=categoria)
+        rival = Equipo.objects.create(nombre="Rival posterior", categoria=categoria)
+        jugador = Jugador.objects.create(equipo=equipo, nombres="Jugador posterior", cedula="100",
+                                        fecha_nacimiento=date(1990, 1, 1))
+        primero = Partido.objects.create(categoria=categoria, equipo_local=equipo, equipo_visitante=rival,
+                                        fecha=date(2026, 7, 8), hora=time(15), estado="PROGRAMADO")
+        self.assertIn(jugador.id, _sincronizar_no_disponibles_por_tarjetas(primero))
+        primero.estado = "FINALIZADO"
+        primero.estadisticas_validadas = True
+        primero.save(update_fields=["estado", "estadisticas_validadas"])
+        segundo = Partido.objects.create(categoria=categoria, equipo_local=equipo, equipo_visitante=rival,
+                                        fecha=date(2026, 7, 15), hora=time(15), estado="PROGRAMADO")
+        self.assertNotIn(jugador.id, _sincronizar_no_disponibles_por_tarjetas(segundo))
 
     def test_roja_directa_bloquea_dos_partidos_y_se_habilita_en_el_tercero(self):
         partido_origen = self.crear_partido(1)
@@ -2480,6 +2628,14 @@ class GestionCategoriaReglasTests(TestCase):
 
 
 class PlanillasPDFTests(TestCase):
+    def test_logo_pequeno_del_encabezado_se_amplia_sin_deformarse(self):
+        base = Image.new("RGB", (120, 100), "white")
+        logo = Image.new("RGBA", (20, 10), "red")
+        with patch("torneos.planillas_pdf._image_from_source", return_value=logo):
+            _draw_image_fit(base, "logo", (0, 0, 120, 100), allow_upscale=True)
+        caja = Image.eval(base.convert("L"), lambda valor: 255 - valor).getbbox()
+        self.assertEqual(caja, (4, 22, 116, 78))
+
     def test_imagen_inaccesible_del_almacenamiento_no_rompe_planilla(self):
         class ImagenInaccesible:
             def open(self, *_args, **_kwargs):
@@ -4327,6 +4483,11 @@ class PlanilleroPartidoTests(TestCase):
 
     def test_planillero_pierde_acceso_cuando_finaliza_partido(self):
         self.client.force_login(self.planillero)
+        self.partido.estado = "EN_JUEGO"
+        self.partido.periodo_en_vivo = "ST"
+        self.partido.inicio_en_vivo = timezone.now() - timedelta(minutes=3)
+        self.partido.cronometro_pausado = False
+        self.partido.save()
 
         respuesta = self.client.post(
             f"/partido/{self.partido.id}/guardar-info-movil/",
@@ -4339,6 +4500,10 @@ class PlanilleroPartidoTests(TestCase):
 
         self.partido.refresh_from_db()
         self.assertEqual(self.partido.estado, "FINALIZADO")
+        self.assertEqual(self.partido.periodo_en_vivo, "FIN")
+        self.assertTrue(self.partido.cronometro_pausado)
+        self.assertIsNone(self.partido.inicio_en_vivo)
+        self.assertGreaterEqual(self.partido.segundos_acumulados, 180)
         self.assertRedirects(respuesta, f"/partido/{self.partido.id}/live/", fetch_redirect_response=False)
 
         respuesta_editor = self.client.get(f"/partido/{self.partido.id}/editor-movil/")

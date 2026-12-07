@@ -135,6 +135,12 @@ class Torneo(models.Model):
         verbose_name='Este torneo utiliza auxiliares de campo',
         help_text='Activa esta opción para mostrar y permitir registrar el auxiliar de campo de cada equipo.',
     )
+    torneo_anterior_sanciones = models.ForeignKey(
+        'self', on_delete=models.SET_NULL, blank=True, null=True,
+        related_name='torneos_que_heredan_sanciones',
+        verbose_name='Torneo anterior para sanciones por expulsión',
+        help_text='Las fechas pendientes por tarjetas rojas se cumplirán en este torneo, identificando al jugador por cédula.',
+    )
     creado_en = models.DateTimeField(auto_now_add=True, verbose_name='Creado en')
 
     class Meta:
@@ -777,6 +783,19 @@ class SustitucionPartido(models.Model):
 
     def __str__(self):
         return f"{self.partido} - Sale {self.jugador_sale} / Entra {self.jugador_entra}"
+
+
+class AccionSinConexionPartido(models.Model):
+    """Identificador persistente para no repetir anotaciones tras un reintento."""
+
+    clave = models.UUIDField(unique=True)
+    partido = models.ForeignKey(Partido, on_delete=models.CASCADE, related_name="acciones_sin_conexion")
+    usuario = models.ForeignKey(User, on_delete=models.CASCADE, related_name="acciones_sin_conexion_partido")
+    accion = models.CharField(max_length=80)
+    creada_en = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        indexes = [models.Index(fields=["partido", "usuario"], name="accion_offline_part_usuario")]
 
 
 class IncidenciaReglaEdad(models.Model):
