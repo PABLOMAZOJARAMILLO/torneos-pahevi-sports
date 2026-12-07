@@ -716,6 +716,10 @@
         box-shadow: 0 0 14px rgba(0,255,102,0.45);
     }
 
+    .tab-btn[aria-busy="true"]::after {
+        content: " · Cargando…";
+    }
+
     .tab-content {
         display: none;
         animation: fadeTab 0.25s ease;
@@ -5590,7 +5594,7 @@ body.solo-lectura .menu-principal{top:96px!important}
         <button type="button" class="tab-btn" onclick="mostrarTabCategoria('categoria-{{ forloop.counter }}', 'equipos', this)">Equipos</button>
     </div>
 
-    {% if pestaña_categoria == 'posiciones' %}
+    {% if pestaña_categoria == 'posiciones' or pestaña_categoria == 'todas' %}
     <!-- ===================== TABLA DE POSICIONES ===================== -->
     <div class="tab-content active" data-tab="posiciones">
         <div class="bloque">
@@ -5733,7 +5737,7 @@ body.solo-lectura .menu-principal{top:96px!important}
     </div>
 
     {% endif %}
-    {% if pestaña_categoria == 'goleadores' %}
+    {% if pestaña_categoria == 'goleadores' or pestaña_categoria == 'todas' %}
     <!-- ===================== GOLEADORES ===================== -->
     <div class="tab-content" data-tab="goleadores">
         <div class="bloque">
@@ -5787,7 +5791,7 @@ body.solo-lectura .menu-principal{top:96px!important}
     </div>
 
     {% endif %}
-    {% if pestaña_categoria == 'valla' %}
+    {% if pestaña_categoria == 'valla' or pestaña_categoria == 'todas' %}
     <!-- ===================== VALLA MENOS VENCIDA ===================== -->
     <div class="tab-content" data-tab="valla">
         <div class="bloque">
@@ -5846,7 +5850,7 @@ body.solo-lectura .menu-principal{top:96px!important}
     </div>
 
     {% endif %}
-    {% if pestaña_categoria == 'tarjetas' %}
+    {% if pestaña_categoria == 'tarjetas' or pestaña_categoria == 'todas' %}
     <!-- ===================== TARJETAS Y ALERTAS ===================== -->
     <div class="tab-content" data-tab="tarjetas">
         <div class="bloque">
@@ -5993,7 +5997,7 @@ body.solo-lectura .menu-principal{top:96px!important}
     </div>
 
     {% endif %}
-    {% if pestaña_categoria == 'foraneos' %}
+    {% if pestaña_categoria == 'foraneos' or pestaña_categoria == 'todas' %}
     <!-- ===================== FORÁNEOS ===================== -->
     <div class="tab-content" data-tab="foraneos">
         <div class="bloque">
@@ -6050,7 +6054,7 @@ body.solo-lectura .menu-principal{top:96px!important}
     </div>
 
     {% endif %}
-    {% if pestaña_categoria == 'fase1' %}
+    {% if pestaña_categoria == 'fase1' or pestaña_categoria == 'todas' %}
     <!-- ===================== FECHAS FASE 1 ===================== -->
     <div class="tab-content" data-tab="fase1">
         <div class="bloque">
@@ -6162,7 +6166,7 @@ body.solo-lectura .menu-principal{top:96px!important}
     </div>
 
 {% endif %}
-{% if pestaña_categoria == 'finales' %}
+{% if pestaña_categoria == 'finales' or pestaña_categoria == 'todas' %}
 <!-- ===================== FASE FINAL ===================== -->
 <div class="tab-content" data-tab="finales">
     <div class="bloque">
@@ -6997,7 +7001,7 @@ body.solo-lectura .menu-principal{top:96px!important}
 </div>
 
 {% endif %}
-{% if pestaña_categoria == 'equipos' %}
+{% if pestaña_categoria == 'equipos' or pestaña_categoria == 'todas' %}
 <!-- ===================== EQUIPOS Y JUGADORES ===================== -->
 <div class="tab-content" data-tab="equipos">
     <div class="bloque">
@@ -7358,10 +7362,69 @@ function activarPrimeraPestana(categoria) {
     if (primerBoton) primerBoton.classList.add('active');
 }
 
-function mostrarTabCategoria(idCategoria, tab, boton) {
+let cargaCompletaCategoria = null;
+let ultimaSeleccionTabCategoria = 0;
+
+function precargarTabsCategoria(categoria) {
+    if (!categoria || !categoriaInicial) return Promise.resolve(false);
+    if (cargaCompletaCategoria) return cargaCompletaCategoria;
+
+    const params = new URLSearchParams(window.location.search);
+    params.set('tab', 'todas');
+    const destino = window.location.pathname + '?' + params.toString();
+    cargaCompletaCategoria = (async function() {
+        const respuesta = await fetch(destino, {
+            credentials: 'same-origin',
+            cache: 'no-store',
+        });
+        if (!respuesta.ok) throw new Error('No se pudieron cargar las pestañas');
+
+        const documento = new DOMParser().parseFromString(await respuesta.text(), 'text/html');
+        const contenidos = documento.querySelectorAll('.categoria .tab-content');
+        if (contenidos.length !== categoria.querySelectorAll('.tab-btn').length) {
+            throw new Error('Faltan pestañas en la respuesta');
+        }
+        contenidos.forEach(function(contenido) {
+            if (categoria.querySelector('.tab-content[data-tab="' + contenido.dataset.tab + '"]')) return;
+            const seccion = document.importNode(contenido, true);
+            seccion.classList.remove('active');
+            categoria.appendChild(seccion);
+        });
+        document.dispatchEvent(new CustomEvent('panel:tab-loaded'));
+        return true;
+    })().catch(function() {
+        cargaCompletaCategoria = null;
+        return false;
+    });
+    return cargaCompletaCategoria;
+}
+
+async function mostrarTabCategoria(idCategoria, tab, boton) {
     const categoria = document.getElementById(idCategoria);
     if (!categoria) return;
 
+    const seleccionActual = ++ultimaSeleccionTabCategoria;
+    let seleccionada = categoria.querySelector('.tab-content[data-tab="' + tab + '"]');
+    if (!seleccionada && categoriaInicial) {
+        const params = new URLSearchParams(window.location.search);
+        params.set('tab', tab);
+        const destino = window.location.pathname + '?' + params.toString() + '#categoria-detalle';
+        if (boton) boton.setAttribute('aria-busy', 'true');
+
+        try {
+            await precargarTabsCategoria(categoria);
+            seleccionada = categoria.querySelector('.tab-content[data-tab="' + tab + '"]');
+            if (!seleccionada && seleccionActual === ultimaSeleccionTabCategoria) {
+                window.location.href = destino;
+                return;
+            }
+        } finally {
+            if (boton) boton.removeAttribute('aria-busy');
+        }
+        if (seleccionActual !== ultimaSeleccionTabCategoria) return;
+    }
+
+    if (!seleccionada) return;
     categoria.querySelectorAll('.tab-content').forEach(function(seccion) {
         seccion.classList.remove('active');
     });
@@ -7370,16 +7433,7 @@ function mostrarTabCategoria(idCategoria, tab, boton) {
         btn.classList.remove('active');
     });
 
-    const seleccionada = categoria.querySelector('.tab-content[data-tab="' + tab + '"]');
-    if (!seleccionada && categoriaInicial) {
-        const params = new URLSearchParams(window.location.search);
-        params.set('tab', tab);
-        window.location.href = window.location.pathname + '?' + params.toString() + '#categoria-detalle';
-        return;
-    }
-    if (seleccionada) {
-        seleccionada.classList.add('active');
-    }
+    seleccionada.classList.add('active');
 
     if (['posiciones', 'goleadores', 'valla', 'tarjetas', 'equipos'].includes(tab)) {
         categoria.classList.add('vista-tablas');
@@ -7391,8 +7445,25 @@ function mostrarTabCategoria(idCategoria, tab, boton) {
         boton.classList.add('active');
     }
 
+    if (categoriaInicial) {
+        const params = new URLSearchParams(window.location.search);
+        params.set('tab', tab);
+        window.history.replaceState(null, '', window.location.pathname + '?' + params.toString() + '#categoria-detalle');
+    }
+
     window.scrollTo({ top: categoria.offsetTop, behavior: 'smooth' });
 }
+
+document.addEventListener('DOMContentLoaded', function() {
+    const categoria = document.querySelector('.categoria');
+    if (!categoria || !categoriaInicial) return;
+    const iniciar = function() { precargarTabsCategoria(categoria); };
+    if ('requestIdleCallback' in window) {
+        window.requestIdleCallback(iniciar, { timeout: 2000 });
+    } else {
+        window.setTimeout(iniciar, 0);
+    }
+});
 
 function activarTabPorNombre(categoria, tab) {
     if (!categoria) return;
@@ -7828,6 +7899,7 @@ document.addEventListener('DOMContentLoaded', function() {
     } else {
         organizar();
     }
+    document.addEventListener('panel:tab-loaded', organizar);
 })();
 </script>
 <script>

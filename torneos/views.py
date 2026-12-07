@@ -3561,7 +3561,7 @@ def panel_principal(request):
             fase__in=["CUARTOS", "SEMIFINAL", "TERCER_PUESTO", "FINAL"],
         ).exists()
         pestaña_categoria = pestaña_solicitada or ("finales" if fase_final_iniciada else "posiciones")
-        if pestaña_categoria not in {"posiciones", "goleadores", "valla", "tarjetas", "foraneos", "fase1", "finales", "equipos"}:
+        if pestaña_categoria not in {"posiciones", "goleadores", "valla", "tarjetas", "foraneos", "fase1", "finales", "equipos", "todas"}:
             pestaña_categoria = "finales" if fase_final_iniciada else "posiciones"
         estructura_total = construir_estructura(
             torneo,

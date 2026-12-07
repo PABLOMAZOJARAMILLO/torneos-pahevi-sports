@@ -6219,6 +6219,13 @@ class FixtureProgramacionBalanceadaTests(TestCase):
         self.assertNotContains(respuesta, '<div class="tab-content" data-tab="finales">')
         self.assertNotContains(respuesta, '<div class="tab-content" data-tab="equipos">')
 
+        precarga = self.client.get("/", {"categoria": self.categoria.nombre, "tab": "todas"})
+        self.assertEqual(precarga.status_code, 200)
+        self.assertEqual(precarga.content.count(b'class="tab-content'), 8)
+        self.assertContains(precarga, 'data-tab="goleadores"')
+        self.assertContains(precarga, 'data-tab="finales"')
+        self.assertContains(precarga, 'data-tab="equipos"')
+
         respuesta = self.client.get("/", {"categoria": self.categoria.nombre, "tab": "goleadores"})
         self.assertEqual(respuesta.status_code, 200)
         self.assertContains(respuesta, 'data-tab="goleadores"')
