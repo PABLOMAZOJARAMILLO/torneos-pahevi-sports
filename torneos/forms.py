@@ -272,7 +272,7 @@ class PlanillaJuegoUploadForm(forms.Form):
             partidos_disponibles = partidos_disponibles.filter(categoria__torneo=self.torneo)
 
         if self.user and self.user.is_authenticated and not self._usuario_es_editor():
-            partidos_disponibles = partidos_disponibles.filter(planilleros=self.user)
+            partidos_disponibles = partidos_disponibles.filter(planilleros=self.user, informacion_enviada_en__isnull=True)
             categorias = Categoria.objects.filter(partido__in=partidos_disponibles).distinct().order_by("nombre")
             equipos = equipos.filter(
                 Q(partidos_local__planilleros=self.user) | Q(partidos_visitante__planilleros=self.user)

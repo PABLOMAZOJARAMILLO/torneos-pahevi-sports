@@ -19,7 +19,7 @@ from django.utils import timezone
 from openpyxl import Workbook, load_workbook
 from PIL import Image
 
-from .forms import EquipoDelegadoForm, EquipoForm, JugadorForm, PartidoForm, PartidoProgramacionForm, TorneoForm
+from .forms import EquipoDelegadoForm, EquipoForm, JugadorForm, PartidoForm, PartidoProgramacionForm, PlanillaJuegoUploadForm, TorneoForm
 from .models import AlineacionPartido, EntregaAlineacionPartido, AccionSinConexionPartido, AdminOrganizador, AdminTorneo, Categoria, CobroPenal, Documento, Equipo, Gol, IncidenciaReglaEdad, Jugador, Organizador, Partido, ReglaEdadCategoria, RegistroActividad, VisitaPublicaDiaria, SolicitudValidacion, SustitucionPartido, Tarjeta, TarjetaCuerpoTecnico, Torneo, ruta_escudo_equipo
 from .middleware import AuditoriaModificacionesMiddleware
 from .media_cleanup import eliminar_imagenes_sin_referencia, nombres_imagenes_instancias
@@ -1295,7 +1295,9 @@ class PlanillasJuegoUploadTests(TestCase):
         self.assertContains(response, partido.equipo_local.nombre)
         self.assertNotContains(response, otro_partido.equipo_local.nombre)
 
-    def test_planillero_no_ve_partido_finalizado_con_planilla_cargada(self):
+    def test_planillero_ve_resultado_finalizado_enviado_sin_poder_editar(self):
+        self.partido.informacion_enviada_en = timezone.now()
+        self.partido.save(update_fields=["informacion_enviada_en"])
         Documento.objects.create(
             tipo="PLANILLA_JUEGO",
             torneo=self.torneo,
@@ -1314,8 +1316,33 @@ class PlanillasJuegoUploadTests(TestCase):
 
         response = self.client.get(f"/planillero/partidos/?torneo={self.torneo.id}")
 
-        self.assertNotContains(response, self.equipo_local.nombre)
-        self.assertContains(response, "No tienes partidos asignados con ese filtro.")
+        self.assertContains(response, self.equipo_local.nombre)
+        self.assertContains(response, "Información enviada")
+        self.assertContains(response, "Edicion cerrada")
+        self.assertNotContains(response, f"/gestion/planillas-juego/nueva/?partido={self.partido.id}")
+
+    def test_planillero_ve_partido_finalizado_con_planilla_aun_pendiente_de_envio(self):
+        self.crear_documento_planilla()
+        self.client.force_login(self.planillero)
+
+        response = self.client.get(f"/planillero/partidos/?torneo={self.torneo.id}")
+
+        self.assertContains(response, self.equipo_local.nombre)
+        self.assertContains(response, "Pendiente de enviar información")
+
+    @patch("torneos.views.subir_documento_torneo", return_value="https://example.com/planilla.jpg")
+    def test_planillero_no_puede_cargar_planilla_despues_de_enviar(self, upload_mock):
+        self.partido.informacion_enviada_en = timezone.now()
+        self.partido.save(update_fields=["informacion_enviada_en"])
+        self.client.force_login(self.planillero)
+
+        response = self.client.post("/gestion/planillas-juego/nueva/", {
+            "partido": self.partido.id, "imagenes": self.archivo_prueba(),
+        })
+
+        self.assertEqual(response.status_code, 200)
+        self.assertFalse(Documento.objects.filter(tipo="PLANILLA_JUEGO").exists())
+        upload_mock.assert_not_called()
 
     @patch("torneos.views.subir_documento_torneo", return_value="https://example.com/planilla.jpg")
     def test_planillero_puede_cargar_planilla_de_partido_asignado(self, upload_mock):
@@ -4481,7 +4508,7 @@ class PlanilleroPartidoTests(TestCase):
         self.assertEqual(self.partido.estado, "PROGRAMADO")
         self.assertEqual((self.partido.ajuste_puntos_local, self.partido.ajuste_puntos_visitante), (0, 0))
 
-    def test_planillero_pierde_acceso_cuando_finaliza_partido(self):
+    def test_planillero_puede_completar_datos_tras_finalizar_hasta_enviarlos(self):
         self.client.force_login(self.planillero)
         self.partido.estado = "EN_JUEGO"
         self.partido.periodo_en_vivo = "ST"
@@ -4504,10 +4531,52 @@ class PlanilleroPartidoTests(TestCase):
         self.assertTrue(self.partido.cronometro_pausado)
         self.assertIsNone(self.partido.inicio_en_vivo)
         self.assertGreaterEqual(self.partido.segundos_acumulados, 180)
-        self.assertRedirects(respuesta, f"/partido/{self.partido.id}/live/", fetch_redirect_response=False)
+        self.assertTrue(respuesta.url.startswith(f"/partido/{self.partido.id}/editor-movil/"))
 
         respuesta_editor = self.client.get(f"/partido/{self.partido.id}/editor-movil/")
-        self.assertEqual(respuesta_editor.status_code, 403)
+        self.assertEqual(respuesta_editor.status_code, 200)
+        self.assertContains(respuesta_editor, "Enviar información del partido y cerrar edición")
+        self.assertIn(self.partido, PlanillaJuegoUploadForm(user=self.planillero).fields["partido"].queryset)
+        self.client.post(f"/partido/{self.partido.id}/agregar-gol-movil/", {
+            "equipo": self.local.id, "jugador": self.jugador.id, "cantidad": 1,
+        })
+        self.assertTrue(Gol.objects.filter(partido=self.partido, jugador=self.jugador).exists())
+        self.assertEqual(self.partido.estado, "FINALIZADO")
+
+        respuesta_envio = self.client.post(f"/partido/{self.partido.id}/enviar-informacion/")
+        self.assertRedirects(respuesta_envio, f"/partido/{self.partido.id}/live/", fetch_redirect_response=False)
+        self.partido.refresh_from_db()
+        self.assertIsNotNone(self.partido.informacion_enviada_en)
+        self.assertEqual(self.partido.informacion_enviada_por, self.planillero)
+        resumen = self.client.get(f"/partido/{self.partido.id}/live/")
+        self.assertEqual(resumen.status_code, 200)
+        self.assertContains(resumen, "FINALIZADO")
+        self.assertEqual(self.client.get(f"/partido/{self.partido.id}/editor-movil/").status_code, 403)
+        self.assertEqual(self.client.post(f"/partido/{self.partido.id}/agregar-gol-movil/", {
+            "equipo": self.local.id, "jugador": self.jugador.id,
+        }).status_code, 403)
+        self.assertNotIn(self.partido, PlanillaJuegoUploadForm(user=self.planillero).fields["partido"].queryset)
+
+    def test_no_puede_enviar_informacion_antes_de_finalizar_ni_sin_asignacion(self):
+        self.client.force_login(self.planillero)
+        self.client.post(f"/partido/{self.partido.id}/enviar-informacion/")
+        self.partido.refresh_from_db()
+        self.assertIsNone(self.partido.informacion_enviada_en)
+        self.client.force_login(self.otro_usuario)
+        self.partido.estado = "FINALIZADO"
+        self.partido.save(update_fields=["estado"])
+        self.assertEqual(self.client.post(f"/partido/{self.partido.id}/enviar-informacion/").status_code, 403)
+        self.partido.refresh_from_db()
+        self.assertIsNone(self.partido.informacion_enviada_en)
+
+    def test_reloj_no_se_reinicia_despues_de_finalizar(self):
+        self.client.force_login(self.planillero)
+        self.partido.estado = "FINALIZADO"
+        self.partido.periodo_en_vivo = "FIN"
+        self.partido.save(update_fields=["estado", "periodo_en_vivo"])
+        self.assertEqual(self.client.get(f"/partido/{self.partido.id}/cronometro/reanudar/").status_code, 403)
+        self.partido.refresh_from_db()
+        self.assertEqual(self.partido.estado, "FINALIZADO")
 
     def test_estadisticas_pendientes_no_entran_a_tabla_ni_goleadores(self):
         self.partido.estado = "FINALIZADO"

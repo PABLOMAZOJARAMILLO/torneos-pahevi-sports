@@ -144,7 +144,7 @@ def puede_diligenciar_partido(user, partido):
         return usuario_puede_editar_torneo(user, partido.categoria.torneo if partido.categoria_id else None)
     if not user.is_authenticated or not partido:
         return False
-    if partido.estado == "FINALIZADO":
+    if partido.informacion_enviada_en:
         return False
     return partido.planilleros.filter(id=user.id).exists()
 
@@ -6022,6 +6022,8 @@ def guardar_info_partido_movil(request, partido_id):
         partido.goles_local = entero_post(request, 'goles_local', 0, minimo_goles)
         partido.goles_visitante = entero_post(request, 'goles_visitante', 0, minimo_goles)
     estado_solicitado = request.POST.get('estado') or partido.estado
+    if partido.estado == "FINALIZADO" and not es_editor_torneo(request.user):
+        estado_solicitado = "FINALIZADO"
     if estado_solicitado == "WO" and partido.goles_local == partido.goles_visitante:
         messages.error(request, "Para registrar un W.O. indica un marcador con ganador, por ejemplo 3-0 o 0-3.")
         return redirect(_url_editor_partido(request, partido, "resultado"))
@@ -6071,8 +6073,6 @@ def guardar_info_partido_movil(request, partido_id):
     _marcar_estadisticas_pendientes(partido, request.user)
 
     messages.success(request, 'Partido actualizado correctamente.')
-    if not es_editor_torneo(request.user) and partido.estado == "FINALIZADO":
-        return redirect('partido_live', partido_id=partido.id)
     return redirect(_url_editor_partido(request, partido))
 
 
@@ -8548,14 +8548,7 @@ def planillero_mis_partidos(request):
     if estado:
         partidos = partidos.filter(estado=estado)
 
-    partidos_con_planilla = Documento.objects.filter(
-        tipo="PLANILLA_JUEGO",
-        partido_id__isnull=False,
-    ).values("partido_id")
-    partidos = partidos.exclude(
-        estado="FINALIZADO",
-        id__in=partidos_con_planilla,
-    ).order_by("estado", "fecha", "hora", "categoria__nombre", "equipo_local__nombre")
+    partidos = partidos.order_by("estado", "fecha", "hora", "categoria__nombre", "equipo_local__nombre")
 
     items = []
     for partido in partidos:
@@ -11451,7 +11444,7 @@ def _actualizar_marcador_tanda(partido):
 @require_POST
 def preparar_tanda_penales(request, partido_id):
     partido = get_object_or_404(Partido, id=partido_id)
-    if not puede_diligenciar_partido(request.user, partido):
+    if not puede_diligenciar_partido(request.user, partido) or (partido.estado == "FINALIZADO" and not es_editor_torneo(request.user)):
         return denegar_partido_no_autorizado()
     if partido.fase not in FASES_ELIMINATORIAS:
         messages.error(request, "Los penales solo estan disponibles en fases finales.")
@@ -11470,7 +11463,7 @@ def preparar_tanda_penales(request, partido_id):
 @require_POST
 def iniciar_tanda_penales(request, partido_id):
     partido = get_object_or_404(Partido, id=partido_id)
-    if not puede_diligenciar_partido(request.user, partido):
+    if not puede_diligenciar_partido(request.user, partido) or (partido.estado == "FINALIZADO" and not es_editor_torneo(request.user)):
         return denegar_partido_no_autorizado()
     if partido.fase not in FASES_ELIMINATORIAS:
         messages.error(request, "La tanda de penales solo esta disponible en fases finales.")
@@ -11608,7 +11601,7 @@ def modificar_cobrador_penal(request, cobro_id):
 @login_required
 def cronometro_primer_tiempo(request, partido_id):
     partido = get_object_or_404(Partido, id=partido_id)
-    if not puede_diligenciar_partido(request.user, partido):
+    if not puede_diligenciar_partido(request.user, partido) or (partido.estado == "FINALIZADO" and not es_editor_torneo(request.user)):
         return denegar_partido_no_autorizado()
     partido.estado = "EN_JUEGO"
     partido.periodo_en_vivo = "PT"
@@ -11624,7 +11617,7 @@ def cronometro_primer_tiempo(request, partido_id):
 @login_required
 def cronometro_entretiempo(request, partido_id):
     partido = get_object_or_404(Partido, id=partido_id)
-    if not puede_diligenciar_partido(request.user, partido):
+    if not puede_diligenciar_partido(request.user, partido) or (partido.estado == "FINALIZADO" and not es_editor_torneo(request.user)):
         return denegar_partido_no_autorizado()
     _pausar_cronometro(partido)
     partido.periodo_en_vivo = "ET"
@@ -11635,7 +11628,7 @@ def cronometro_entretiempo(request, partido_id):
 @login_required
 def cronometro_segundo_tiempo(request, partido_id):
     partido = get_object_or_404(Partido, id=partido_id)
-    if not puede_diligenciar_partido(request.user, partido):
+    if not puede_diligenciar_partido(request.user, partido) or (partido.estado == "FINALIZADO" and not es_editor_torneo(request.user)):
         return denegar_partido_no_autorizado()
 
     # Pulsar nuevamente el botón 2T no debe reemplazar el instante desde el
@@ -11672,7 +11665,7 @@ def cronometro_segundo_tiempo(request, partido_id):
 @login_required
 def cronometro_pausar(request, partido_id):
     partido = get_object_or_404(Partido, id=partido_id)
-    if not puede_diligenciar_partido(request.user, partido):
+    if not puede_diligenciar_partido(request.user, partido) or (partido.estado == "FINALIZADO" and not es_editor_torneo(request.user)):
         return denegar_partido_no_autorizado()
     _pausar_cronometro(partido)
     return redirect("editor_partido_movil", partido_id=partido.id)
@@ -11681,7 +11674,7 @@ def cronometro_pausar(request, partido_id):
 @login_required
 def cronometro_reanudar(request, partido_id):
     partido = get_object_or_404(Partido, id=partido_id)
-    if not puede_diligenciar_partido(request.user, partido):
+    if not puede_diligenciar_partido(request.user, partido) or (partido.estado == "FINALIZADO" and not es_editor_torneo(request.user)):
         return denegar_partido_no_autorizado()
     partido.estado = "EN_JUEGO"
     partido.cronometro_pausado = False
@@ -11695,7 +11688,7 @@ def cronometro_reanudar(request, partido_id):
 @login_required
 def cronometro_suspender(request, partido_id):
     partido = get_object_or_404(Partido, id=partido_id)
-    if not puede_diligenciar_partido(request.user, partido):
+    if not puede_diligenciar_partido(request.user, partido) or (partido.estado == "FINALIZADO" and not es_editor_torneo(request.user)):
         return denegar_partido_no_autorizado()
     _pausar_cronometro(partido)
     partido.estado = "SUSPENDIDO"
@@ -11716,9 +11709,24 @@ def cronometro_finalizar(request, partido_id):
     partido.estado = "FINALIZADO"
     partido.periodo_en_vivo = "FIN"
     partido.save()
-    if not es_editor_torneo(request.user):
-        return redirect("partido_live", partido_id=partido.id)
     return redirect("editor_partido_movil", partido_id=partido.id)
+
+
+@login_required
+@require_POST
+def enviar_informacion_partido(request, partido_id):
+    with transaction.atomic():
+        partido = get_object_or_404(Partido.objects.select_for_update(), id=partido_id)
+        if not partido.planilleros.filter(id=request.user.id).exists() or partido.informacion_enviada_en:
+            return denegar_partido_no_autorizado()
+        if partido.estado != "FINALIZADO":
+            messages.error(request, "Primero finaliza el partido antes de enviar la información.")
+            return redirect("editor_partido_movil", partido_id=partido.id)
+        partido.informacion_enviada_en = timezone.now()
+        partido.informacion_enviada_por = request.user
+        partido.save(update_fields=["informacion_enviada_en", "informacion_enviada_por"])
+    messages.success(request, "Información enviada. El resultado sigue visible y la edición quedó cerrada.")
+    return redirect("partido_live", partido_id=partido.id)
 
 
 def partidos_para_planillas(torneo, categoria_id=None):

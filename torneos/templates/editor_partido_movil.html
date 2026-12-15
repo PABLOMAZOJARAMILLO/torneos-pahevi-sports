@@ -934,10 +934,22 @@
         </div>
         {% endif %}
 
+        {% if partido.estado == "FINALIZADO" and not puede_editar_programacion %}
+        <div class="validacion-box">
+            Partido finalizado: el resultado ya se puede ver. Completa las anotaciones y carga la planilla antes de enviar la información.
+            <a class="btn" href="{% url 'gestion_planilla_juego_nueva' %}?partido={{ partido.id }}">Cargar planilla</a>
+            <form method="post" action="{% url 'enviar_informacion_partido' partido.id %}" data-enviar-informacion>
+                {% csrf_token %}
+                <button class="btn" type="submit">Enviar información del partido y cerrar edición</button>
+            </form>
+        </div>
+        {% endif %}
+
         <details class="card cronometro-card" id="cronometro-penales" {% if modo_penales %}open{% endif %}>
             <summary>Cronometro en vivo</summary>
     <h2>Cronómetro en vivo</h2>
 
+    {% if partido.estado != "FINALIZADO" or puede_editar_programacion %}
     <div class="grid-2">
         <a class="btn" href="{% url 'cronometro_primer_tiempo' partido.id %}">▶ 1T</a>
         <a class="btn" href="{% url 'cronometro_entretiempo' partido.id %}">⏸ Entretiempo</a>
@@ -954,6 +966,7 @@
         {% endif %}
         <a class="btn" href="{% url 'cronometro_finalizar' partido.id %}">🏁 Finalizar</a>
     </div>
+    {% endif %}
     {% if es_fase_eliminatoria and not modo_penales %}
     <form id="form-preparar-penales" method="post" action="{% url 'preparar_tanda_penales' partido.id %}" hidden>{% csrf_token %}</form>
     {% endif %}
@@ -2483,6 +2496,17 @@ document.addEventListener('DOMContentLoaded', function() {
     }, true);
 
     window.addEventListener('online', sincronizar);
+    document.querySelector('[data-enviar-informacion]')?.addEventListener('submit', function(evento) {
+        if (!navigator.onLine || sincronizando || pendientes().length || ultimoError) {
+            evento.preventDefault();
+            window.alert('Primero sincroniza todas las anotaciones pendientes de este celular antes de cerrar la edición.');
+            sincronizar();
+            return;
+        }
+        if (!window.confirm('¿Enviar la información y cerrar definitivamente la edición para el planillero?')) {
+            evento.preventDefault();
+        }
+    });
     window.addEventListener('offline', mostrarEstado);
     document.addEventListener('visibilitychange', function() {
         if (document.visibilityState === 'visible') sincronizar();

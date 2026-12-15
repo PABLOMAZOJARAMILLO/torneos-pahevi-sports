@@ -300,6 +300,7 @@ urlpatterns = [
     path('partido/<int:partido_id>/cronometro/reanudar/', views.cronometro_reanudar, name='cronometro_reanudar'),
     path('partido/<int:partido_id>/cronometro/suspender/', views.cronometro_suspender, name='cronometro_suspender'),
     path('partido/<int:partido_id>/cronometro/finalizar/', views.cronometro_finalizar, name='cronometro_finalizar'),
+    path('partido/<int:partido_id>/enviar-informacion/', views.enviar_informacion_partido, name='enviar_informacion_partido'),
     path('partido/<int:partido_id>/cronometro/penales/preparar/', views.preparar_tanda_penales, name='preparar_tanda_penales'),
     path('partido/<int:partido_id>/cronometro/penales/iniciar/', views.iniciar_tanda_penales, name='iniciar_tanda_penales'),
     path('partido/<int:partido_id>/cronometro/penales/cambiar-equipo-inicial/', views.cambiar_equipo_inicia_penales, name='cambiar_equipo_inicia_penales'),

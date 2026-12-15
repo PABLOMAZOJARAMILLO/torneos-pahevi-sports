@@ -77,6 +77,7 @@
             <span class="pill">{{ item.partido.fecha|date:"d/m/Y" }} {{ item.partido.hora|hora_12 }}</span>
             {% if item.partido.cancha %}<span class="pill">{{ item.partido.cancha }}</span>{% endif %}
             <span class="pill">{{ item.partido.get_estado_display }}</span>
+            {% if item.partido.informacion_enviada_en %}<span class="pill">Información enviada</span>{% elif item.partido.estado == "FINALIZADO" %}<span class="pill">Pendiente de enviar información</span>{% endif %}
             <span class="pill">{{ item.planillas_count }} planilla(s)</span>
         </div>
     </div>
@@ -86,7 +87,7 @@
         {% else %}
             <span class="btn secondary">Edicion cerrada</span>
         {% endif %}
-        <a class="btn" href="{% url 'gestion_planilla_juego_nueva' %}?partido={{ item.partido.id }}">Cargar planilla</a>
+        {% if item.puede_editar %}<a class="btn" href="{% url 'gestion_planilla_juego_nueva' %}?partido={{ item.partido.id }}">Cargar planilla</a>{% endif %}
         <a class="btn secondary" href="{% url 'partido_live' item.partido.id %}">Ver partido</a>
         <a class="btn secondary" href="{% url 'contabilidad:cobros_planillero' item.partido.id item.partido.equipo_local_id %}">Cobrar {{ item.partido.equipo_local.nombre }}</a>
         <a class="btn secondary" href="{% url 'contabilidad:cobros_planillero' item.partido.id item.partido.equipo_visitante_id %}">Cobrar {{ item.partido.equipo_visitante.nombre }}</a>

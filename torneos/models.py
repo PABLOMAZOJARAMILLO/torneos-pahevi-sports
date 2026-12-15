@@ -554,6 +554,11 @@ class Partido(models.Model):
     goles_local = models.IntegerField(default=0)
     goles_visitante = models.IntegerField(default=0)
     estado = models.CharField(max_length=30, choices=ESTADOS, default='PROGRAMADO')
+    informacion_enviada_en = models.DateTimeField(blank=True, null=True, verbose_name='Información enviada en')
+    informacion_enviada_por = models.ForeignKey(
+        User, on_delete=models.SET_NULL, blank=True, null=True,
+        related_name='partidos_informacion_enviada', verbose_name='Información enviada por',
+    )
     estadisticas_validadas = models.BooleanField(default=True, verbose_name='Estadísticas validadas')
     estadisticas_validadas_en = models.DateTimeField(blank=True, null=True, verbose_name='Estadísticas validadas en')
     estadisticas_validadas_por = models.ForeignKey(User, on_delete=models.SET_NULL, blank=True, null=True, related_name='partidos_estadisticas_validadas', verbose_name='Estadísticas validadas por')
