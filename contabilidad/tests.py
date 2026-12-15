@@ -13,6 +13,71 @@ from .models import (
 from .forms import EgresoForm, IngresoManualForm
 
 
+class CobrosPlanilleroTests(TestCase):
+    def setUp(self):
+        self.torneo = Torneo.objects.create(nombre="Torneo cobros", fecha_inicio=date(2026, 1, 1))
+        self.categoria = Categoria.objects.create(nombre="Senior", torneo=self.torneo, edad_minima=18, edad_maxima=70)
+        self.local = Equipo.objects.create(nombre="Local", categoria=self.categoria)
+        self.visitante = Equipo.objects.create(nombre="Visitante", categoria=self.categoria)
+        self.ajeno = Equipo.objects.create(nombre="Ajeno", categoria=self.categoria)
+        self.jugador = Jugador.objects.create(equipo=self.local, nombres="Jugador", cedula="PL-1", fecha_nacimiento=date(1990, 1, 1))
+        self.partido = Partido.objects.create(categoria=self.categoria, equipo_local=self.local,
+                                               equipo_visitante=self.visitante, fecha=date(2026, 1, 9), hora=time(16))
+        self.anterior = Partido.objects.create(categoria=self.categoria, equipo_local=self.local,
+                                                equipo_visitante=self.ajeno, fecha=date(2026, 1, 2), hora=time(16))
+        self.planillero = User.objects.create_user("planillero", password="clave")
+        self.partido.planilleros.add(self.planillero)
+        self.client.force_login(self.planillero)
+        self.cuenta = CuentaEquipo.objects.get(torneo=self.torneo, equipo=self.local)
+        self.cuenta.valor_inscripcion = Decimal("100000")
+        self.cuenta.save()
+        self.url = f"/contabilidad/partidos/{self.partido.pk}/cobros/{self.local.pk}/"
+
+    def test_planillero_ve_saldos_de_su_partido_y_fechas_anteriores(self):
+        Tarjeta.objects.create(partido=self.anterior, jugador=self.jugador, equipo=self.local, tipo="AMARILLA")
+        respuesta = self.client.get(self.url)
+        self.assertEqual(respuesta.status_code, 200)
+        self.assertContains(respuesta, "100000")
+        self.assertContains(respuesta, "02/01/2026")
+        self.assertContains(respuesta, "Fecha anterior")
+
+    def test_planillero_registra_abono_y_pago_de_fecha_anterior(self):
+        Tarjeta.objects.create(partido=self.anterior, jugador=self.jugador, equipo=self.local, tipo="AMARILLA")
+        respuesta = self.client.post(self.url, {
+            "accion": "abono", "valor": "30000", "fecha": "2026-01-09", "forma_pago": "Efectivo",
+        })
+        self.assertEqual(respuesta.status_code, 302)
+        self.assertEqual(self.cuenta.saldo_inscripcion, Decimal("70000"))
+        self.assertEqual(AbonoInscripcion.objects.get().registrado_por, self.planillero)
+        respuesta = self.client.post(self.url, {
+            "accion": "tarjetas", "fecha_partido": "2026-01-02", "forma_pago": "Nequi",
+        })
+        self.assertEqual(respuesta.status_code, 302)
+        self.assertEqual(self.cuenta.saldo_tarjetas, Decimal("0"))
+        self.assertEqual(PagoTarjetas.objects.get().registrado_por, self.planillero)
+
+    def test_no_puede_cobrar_equipo_ajeno_ni_partido_no_asignado(self):
+        self.assertEqual(self.client.get(f"/contabilidad/partidos/{self.partido.pk}/cobros/{self.ajeno.pk}/").status_code, 403)
+        self.assertEqual(self.client.post(f"/contabilidad/partidos/{self.anterior.pk}/cobros/{self.local.pk}/", {
+            "accion": "abono", "valor": "1000", "fecha": "2026-01-09", "forma_pago": "Efectivo",
+        }).status_code, 403)
+        self.assertFalse(AbonoInscripcion.objects.exists())
+
+    def test_no_puede_pagar_tarjetas_de_fecha_futura(self):
+        futuro = Partido.objects.create(categoria=self.categoria, equipo_local=self.local,
+                                        equipo_visitante=self.ajeno, fecha=date(2026, 1, 16), hora=time(16))
+        Tarjeta.objects.create(partido=futuro, jugador=self.jugador, equipo=self.local, tipo="AMARILLA")
+        self.client.post(self.url, {"accion": "tarjetas", "fecha_partido": "2026-01-16"})
+        self.assertFalse(PagoTarjetas.objects.exists())
+
+    def test_rechaza_forma_de_pago_invalida(self):
+        Tarjeta.objects.create(partido=self.anterior, jugador=self.jugador, equipo=self.local, tipo="AMARILLA")
+        self.client.post(self.url, {
+            "accion": "tarjetas", "fecha_partido": "2026-01-02", "forma_pago": "No definida",
+        })
+        self.assertFalse(PagoTarjetas.objects.exists())
+
+
 class ContabilidadIndependienteTests(TestCase):
     def setUp(self):
         self.torneo = Torneo.objects.create(nombre="Torneo contable", fecha_inicio=date(2026, 1, 1))

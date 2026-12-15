@@ -1,0 +1,25 @@
+{% extends "gestion/base.html" %}
+{% block title %}Cobros del partido{% endblock %}
+{% block heading %}Cobros del partido{% endblock %}
+{% block content %}
+<p><a class="btn secondary" href="{% url 'planillero_mis_partidos' %}">Volver a mis partidos</a></p>
+<div class="row"><div><strong>{{ equipo.nombre }}</strong><p>{{ partido.categoria.nombre }} · {{ partido.fecha|date:"d/m/Y" }} · {{ partido.equipo_local.nombre }} vs {{ partido.equipo_visitante.nombre }}</p></div></div>
+<div class="row"><div><strong>Inscripción</strong><p>Valor: $ {{ cuenta.valor_inscripcion|floatformat:0 }} · Abonado: $ {{ cuenta.total_abonado|floatformat:0 }}</p><p>Saldo pendiente: $ {{ cuenta.saldo_inscripcion|floatformat:0 }}</p></div></div>
+{% if cuenta.saldo_inscripcion %}
+<div class="row"><div><strong>Registrar abono de inscripción</strong>
+<form method="post">{% csrf_token %}<input type="hidden" name="accion" value="abono">{{ form.as_p }}<button class="btn" type="submit">Guardar abono</button></form>
+</div></div>
+{% endif %}
+<div class="row"><div><strong>Tarjetas pendientes hasta este partido</strong><p>Saldo: $ {{ saldo_tarjetas_hasta_partido|floatformat:0 }}</p>
+{% for fila in fechas %}<p>{% if fila.tarjeta__partido__fecha == partido.fecha %}Fecha de este partido{% else %}Fecha anterior{% endif %}: {{ fila.tarjeta__partido__fecha|date:"d/m/Y" }} · {{ fila.cantidad }} tarjeta(s) · $ {{ fila.total|floatformat:0 }}</p>{% empty %}<p>No hay tarjetas pendientes de esta fecha ni de anteriores.</p>{% endfor %}
+</div></div>
+{% if fechas %}
+<div class="row"><div><strong>Registrar pago de tarjetas</strong>
+<form method="post">{% csrf_token %}<input type="hidden" name="accion" value="tarjetas">
+<p><label>Fecha a pagar <select name="fecha_partido" required><option value="">Selecciona una fecha</option>{% for fila in fechas %}<option value="{{ fila.tarjeta__partido__fecha|date:'Y-m-d' }}">{{ fila.tarjeta__partido__fecha|date:"d/m/Y" }} · $ {{ fila.total|floatformat:0 }}</option>{% endfor %}</select></label></p>
+<p><label>Forma de pago <select name="forma_pago"><option>Efectivo</option><option>Transferencia</option><option>Nequi</option><option>Daviplata</option><option>Otro</option></select></label></p>
+<p><label>Observación <input name="observacion" maxlength="250"></label></p>
+<button class="btn" type="submit">Guardar pago de tarjetas</button>
+</form></div></div>
+{% endif %}
+{% endblock %}

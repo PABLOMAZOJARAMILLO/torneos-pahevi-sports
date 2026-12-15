@@ -4,6 +4,7 @@ from decimal import Decimal
 
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
+from django.core.exceptions import PermissionDenied
 from django.db import transaction
 from django.db.models import Count, Q, Sum
 from django.http import HttpResponse
@@ -12,10 +13,10 @@ from django.utils import timezone
 from django.utils.dateparse import parse_date
 from django.views.decorators.http import require_POST
 
-from torneos.models import Categoria, Equipo, Tarjeta, Torneo
+from torneos.models import Categoria, Equipo, Partido, Tarjeta, Torneo
 from torneos.views import denegar_permiso_torneo, puede_gestionar_torneo, torneos_para_usuario
 
-from .forms import AbonoForm, EgresoForm, IngresoManualForm
+from .forms import FORMAS_PAGO, AbonoForm, EgresoForm, IngresoManualForm
 from .models import (
     AbonoInscripcion, CobroTarjeta, Configuracion,
     ConfiguracionInscripcionCategoria, CuentaEquipo, Egreso, Ingreso, PagoTarjetas,
@@ -370,6 +371,104 @@ def pagar_tarjetas(request, cuenta_id):
         CobroTarjeta.objects.filter(id__in=[c.id for c in cobros]).update(pago=pago)
     messages.success(request, "Pago de tarjetas de la fecha seleccionada e ingreso registrados.")
     return redirect("contabilidad:cuenta", cuenta_id=objeto.id)
+
+
+@login_required
+def cobros_planillero(request, partido_id, equipo_id):
+    """Cobros limitados a los equipos de un partido asignado al planillero."""
+    partido = get_object_or_404(
+        Partido.objects.select_related("categoria__torneo", "equipo_local", "equipo_visitante"),
+        pk=partido_id,
+    )
+    if not partido.planilleros.filter(pk=request.user.pk).exists():
+        raise PermissionDenied
+    if equipo_id not in (partido.equipo_local_id, partido.equipo_visitante_id):
+        raise PermissionDenied
+    torneo = partido.categoria.torneo
+    equipo = partido.equipo_local if equipo_id == partido.equipo_local_id else partido.equipo_visitante
+    valor_inscripcion = ConfiguracionInscripcionCategoria.objects.filter(
+        categoria=partido.categoria, torneo=torneo,
+    ).values_list("valor", flat=True).first() or Decimal("0")
+    cuenta, _ = CuentaEquipo.objects.get_or_create(
+        torneo=torneo, equipo=equipo,
+        defaults={"categoria": partido.categoria, "valor_inscripcion": valor_inscripcion},
+    )
+    accion = request.POST.get("accion") if request.method == "POST" else None
+    form = AbonoForm(request.POST if accion == "abono" else None)
+    if accion == "abono" and form.is_valid():
+        with transaction.atomic():
+            cuenta = CuentaEquipo.objects.select_for_update().get(pk=cuenta.pk)
+            if form.cleaned_data["valor"] > cuenta.saldo_inscripcion:
+                form.add_error("valor", "El abono supera el saldo pendiente.")
+            else:
+                ingreso = Ingreso.objects.create(
+                    torneo=torneo, categoria=partido.categoria, equipo=equipo,
+                    tipo="INSCRIPCION", concepto="Inscripción de equipo",
+                    detalle=form.cleaned_data["observacion"], valor=form.cleaned_data["valor"],
+                    fecha=form.cleaned_data["fecha"], forma_pago=form.cleaned_data["forma_pago"],
+                    registrado_por=request.user,
+                )
+                abono = form.save(commit=False)
+                abono.cuenta = cuenta
+                abono.ingreso = ingreso
+                abono.registrado_por = request.user
+                abono.save()
+                messages.success(request, "Abono de inscripción registrado.")
+                return redirect("contabilidad:cobros_planillero", partido_id=partido.pk, equipo_id=equipo_id)
+    elif accion == "tarjetas":
+        fecha_texto = (request.POST.get("fecha_partido") or "").strip()
+        forma_pago = (request.POST.get("forma_pago") or "").strip()
+        try:
+            fecha = parse_date(fecha_texto)
+        except ValueError:
+            fecha = None
+        if not fecha or not partido.fecha or fecha > partido.fecha:
+            messages.error(request, "Selecciona una fecha válida de este partido o de una fecha anterior.")
+        elif forma_pago not in dict(FORMAS_PAGO):
+            messages.error(request, "Selecciona una forma de pago válida.")
+        else:
+            with transaction.atomic():
+                cobros = list(cuenta.cobros_tarjetas.select_for_update().filter(
+                    pago__isnull=True, anulado_por_doble_amarilla=False,
+                    tarjeta__partido__fecha=fecha,
+                ))
+                if cobros:
+                    config, _ = Configuracion.objects.get_or_create(torneo=torneo)
+                    amarillas = sum(c.tipo == "AMARILLA" for c in cobros)
+                    rojas = sum(c.tipo == "ROJA" for c in cobros)
+                    total = sum((c.valor for c in cobros), Decimal("0"))
+                    ingreso = Ingreso.objects.create(
+                        torneo=torneo, categoria=partido.categoria, equipo=equipo,
+                        tipo="TARJETAS", concepto=f"Pago de tarjetas - {equipo.nombre}",
+                        detalle=f"Fecha de partido: {fecha.isoformat()}; Amarillas: {amarillas}; rojas: {rojas}; total: ${total}",
+                        valor=total, forma_pago=forma_pago,
+                        registrado_por=request.user,
+                    )
+                    pago = PagoTarjetas.objects.create(
+                        cuenta=cuenta, ingreso=ingreso, cantidad_amarillas=amarillas,
+                        cantidad_rojas=rojas, valor_unitario_amarilla=config.valor_amarilla,
+                        valor_unitario_roja=config.valor_roja, total=total,
+                        observacion=(request.POST.get("observacion") or "")[:250],
+                        registrado_por=request.user,
+                    )
+                    CobroTarjeta.objects.filter(pk__in=[c.pk for c in cobros]).update(pago=pago)
+                    messages.success(request, "Pago de tarjetas registrado.")
+                else:
+                    messages.info(request, "No hay tarjetas pendientes en esa fecha.")
+            return redirect("contabilidad:cobros_planillero", partido_id=partido.pk, equipo_id=equipo_id)
+    fechas = []
+    if partido.fecha:
+        fechas = list(cuenta.cobros_tarjetas.filter(
+            pago__isnull=True, anulado_por_doble_amarilla=False,
+            tarjeta__partido__fecha__lte=partido.fecha,
+        ).values("tarjeta__partido__fecha").annotate(
+            cantidad=Count("id"), total=Sum("valor"),
+        ).order_by("tarjeta__partido__fecha"))
+    saldo_tarjetas_hasta_partido = sum((fila["total"] for fila in fechas), Decimal("0"))
+    return render(request, "contabilidad/cobros_planillero.html", {
+        "partido": partido, "equipo": equipo, "cuenta": cuenta, "form": form,
+        "fechas": fechas, "saldo_tarjetas_hasta_partido": saldo_tarjetas_hasta_partido,
+    })
 
 
 @login_required

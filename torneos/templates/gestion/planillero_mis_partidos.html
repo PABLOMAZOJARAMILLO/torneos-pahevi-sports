@@ -88,6 +88,8 @@
         {% endif %}
         <a class="btn" href="{% url 'gestion_planilla_juego_nueva' %}?partido={{ item.partido.id }}">Cargar planilla</a>
         <a class="btn secondary" href="{% url 'partido_live' item.partido.id %}">Ver partido</a>
+        <a class="btn secondary" href="{% url 'contabilidad:cobros_planillero' item.partido.id item.partido.equipo_local_id %}">Cobrar {{ item.partido.equipo_local.nombre }}</a>
+        <a class="btn secondary" href="{% url 'contabilidad:cobros_planillero' item.partido.id item.partido.equipo_visitante_id %}">Cobrar {{ item.partido.equipo_visitante.nombre }}</a>
     </div>
 </div>
 {% empty %}

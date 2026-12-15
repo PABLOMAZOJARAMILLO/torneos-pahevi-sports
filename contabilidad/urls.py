@@ -5,6 +5,7 @@ from . import views
 app_name = "contabilidad"
 
 urlpatterns = [
+    path("partidos/<int:partido_id>/cobros/<int:equipo_id>/", views.cobros_planillero, name="cobros_planillero"),
     path("", views.inicio, name="inicio"),
     path("seleccionar-torneo/", views.seleccionar_torneo, name="seleccionar_torneo"),
     path("configurar/", views.configurar, name="configurar"),
