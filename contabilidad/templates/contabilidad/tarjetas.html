@@ -2,6 +2,7 @@
 {% block heading %}Tarjetas contables{% endblock %}
 {% block content %}
 <section class="tournament-line"><div><span>Torneo actual</span><strong>{{ torneo.nombre }}</strong></div><a class="link-button" href="{% url 'contabilidad:inicio' %}">Volver</a></section>
+{% if pagos_por_revisar %}<section class="panel"><p>Hay {{ pagos_por_revisar }} amarilla(s) pagada(s) que luego se convirtieron en roja. Sus cobros ya no aparecen aquí; se conservaron los ingresos y comprobantes para conciliación manual.</p></section>{% endif %}
 <section class="panel">
   <div class="section-heading"><div><p class="eyebrow">FILTROS</p><h2>Organizar por categoría, equipo y fecha</h2></div></div>
   <form method="get"><div class="category-filter-row">

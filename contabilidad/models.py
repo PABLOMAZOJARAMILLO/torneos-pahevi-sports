@@ -68,7 +68,7 @@ class CuentaEquipo(models.Model):
 
     @property
     def saldo_tarjetas(self):
-        return self.cobros_tarjetas.filter(pago__isnull=True).aggregate(total=models.Sum("valor"))["total"] or Decimal("0")
+        return self.cobros_tarjetas.filter(pago__isnull=True, anulado_por_doble_amarilla=False).aggregate(total=models.Sum("valor"))["total"] or Decimal("0")
 
     def clean(self):
         if self.equipo_id and self.categoria_id and self.equipo.categoria_id != self.categoria_id:
@@ -142,6 +142,7 @@ class CobroTarjeta(models.Model):
     tipo = models.CharField(max_length=20)
     valor = models.DecimalField(max_digits=12, decimal_places=2)
     pago = models.ForeignKey(PagoTarjetas, on_delete=models.SET_NULL, null=True, blank=True, related_name="cobros")
+    anulado_por_doble_amarilla = models.BooleanField(default=False)
     creado_en = models.DateTimeField(auto_now_add=True)
 
 

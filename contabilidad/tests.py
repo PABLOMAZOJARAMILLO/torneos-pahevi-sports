@@ -46,10 +46,11 @@ class ContabilidadIndependienteTests(TestCase):
         )
 
         tarjetas = Tarjeta.objects.filter(partido=self.partido, jugador=self.jugador)
-        self.assertFalse(tarjetas.filter(tipo="AMARILLA").exists())
+        self.assertEqual(tarjetas.filter(tipo="AMARILLA").count(), 2)
         self.assertEqual(tarjetas.filter(tipo="ROJA").count(), 1)
         self.assertEqual(tarjetas.get(tipo="ROJA").origen_roja, "DOBLE_AMARILLA")
-        cobros = CobroTarjeta.objects.filter(cuenta__equipo=self.equipo)
+        self.assertEqual(CobroTarjeta.objects.filter(cuenta__equipo=self.equipo, anulado_por_doble_amarilla=True).count(), 2)
+        cobros = CobroTarjeta.objects.filter(cuenta__equipo=self.equipo, anulado_por_doble_amarilla=False)
         self.assertEqual(cobros.count(), 1)
         self.assertEqual(cobros.get().tipo, "ROJA")
         self.assertEqual(cobros.get().valor, Decimal("8000"))
@@ -82,10 +83,48 @@ class ContabilidadIndependienteTests(TestCase):
             )
 
         tarjetas = Tarjeta.objects.filter(partido=self.partido, jugador=self.jugador)
-        self.assertEqual(tarjetas.count(), 1)
-        self.assertEqual(tarjetas.get().tipo, "ROJA")
-        self.assertEqual(tarjetas.get().origen_roja, "DOBLE_AMARILLA")
-        self.assertEqual(CobroTarjeta.objects.get().valor, Decimal("8000"))
+        self.assertEqual(tarjetas.count(), 2)
+        self.assertEqual(tarjetas.get(tipo="ROJA").origen_roja, "DOBLE_AMARILLA")
+        self.assertEqual(CobroTarjeta.objects.get(anulado_por_doble_amarilla=False).valor, Decimal("8000"))
+
+    def test_amarillas_convertidas_no_suman_en_saldo_reporte_ni_pago(self):
+        for minuto in (20, 35):
+            self.client.post(f"/partido/{self.partido.id}/agregar-tarjeta-movil/", {
+                "jugador": self.jugador.id, "equipo": self.equipo.id,
+                "tipo": "AMARILLA", "minuto": minuto,
+            })
+        cuenta = CuentaEquipo.objects.get(torneo=self.torneo, equipo=self.equipo)
+        self.assertEqual(cuenta.saldo_tarjetas, Decimal("8000"))
+        respuesta = self.client.get("/contabilidad/tarjetas/")
+        self.assertEqual((respuesta.context["totales"]["amarillas"], respuesta.context["totales"]["rojas"]), (0, 1))
+        self.assertEqual(respuesta.context["totales"]["valor_total"], Decimal("8000"))
+        self.client.post(f"/contabilidad/cuentas/{cuenta.id}/pagar-tarjetas/")
+        pago = PagoTarjetas.objects.get()
+        self.assertEqual((pago.cantidad_amarillas, pago.cantidad_rojas, pago.total), (0, 1, Decimal("8000")))
+
+    def test_amarilla_ya_pagada_se_oculta_sin_borrar_el_comprobante(self):
+        amarilla = Tarjeta.objects.create(partido=self.partido, jugador=self.jugador,
+                                         equipo=self.equipo, tipo="AMARILLA")
+        cuenta = CuentaEquipo.objects.get(torneo=self.torneo, equipo=self.equipo)
+        self.client.post(f"/contabilidad/cuentas/{cuenta.id}/pagar-tarjetas/")
+        ingreso = PagoTarjetas.objects.get().ingreso
+        Tarjeta.objects.create(partido=self.partido, jugador=self.jugador, equipo=self.equipo,
+                               tipo="ROJA", origen_roja="DOBLE_AMARILLA")
+        cobro_amarilla = CobroTarjeta.objects.get(tarjeta=amarilla)
+        self.assertTrue(cobro_amarilla.anulado_por_doble_amarilla)
+        self.assertEqual(cobro_amarilla.pago.ingreso_id, ingreso.id)
+        respuesta = self.client.get(f"/contabilidad/cuentas/{cuenta.id}/")
+        self.assertEqual(respuesta.context["pagos_por_revisar"], 1)
+        self.assertEqual(list(respuesta.context["cobros"]), list(CobroTarjeta.objects.filter(tipo="ROJA")))
+
+    def test_al_quitar_roja_por_doble_amarilla_se_restauran_cobros_amarillos(self):
+        amarilla = Tarjeta.objects.create(partido=self.partido, jugador=self.jugador,
+                                         equipo=self.equipo, tipo="AMARILLA")
+        roja = Tarjeta.objects.create(partido=self.partido, jugador=self.jugador,
+                                     equipo=self.equipo, tipo="ROJA", origen_roja="DOBLE_AMARILLA")
+        self.assertTrue(CobroTarjeta.objects.get(tarjeta=amarilla).anulado_por_doble_amarilla)
+        roja.delete()
+        self.assertFalse(CobroTarjeta.objects.get(tarjeta=amarilla).anulado_por_doble_amarilla)
 
     def test_pago_tarjetas_genera_un_solo_ingreso_detallado(self):
         Tarjeta.objects.create(partido=self.partido, jugador=self.jugador, equipo=self.equipo, tipo="AMARILLA")

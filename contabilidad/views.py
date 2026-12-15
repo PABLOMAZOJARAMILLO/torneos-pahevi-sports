@@ -50,8 +50,10 @@ def _torneos_contables(request):
 
 def _recalcular_tarifas_tarjetas(torneo, configuracion=None, force=False):
     configuracion = configuracion or Configuracion.objects.get_or_create(torneo=torneo)[0]
-    cobros_torneo = CobroTarjeta.objects.filter(cuenta__torneo=torneo)
-    pagos_activos = PagoTarjetas.objects.filter(cuenta__torneo=torneo, ingreso__anulado=False)
+    cobros_torneo = CobroTarjeta.objects.filter(cuenta__torneo=torneo, anulado_por_doble_amarilla=False)
+    pagos_activos = PagoTarjetas.objects.filter(cuenta__torneo=torneo, ingreso__anulado=False).exclude(
+        cobros__anulado_por_doble_amarilla=True,
+    ).distinct()
     hay_diferencias = cobros_torneo.filter(
         Q(tipo__iexact="AMARILLA") & ~Q(valor=configuracion.valor_amarilla)
         | Q(tipo__iexact="ROJA") & ~Q(valor=configuracion.valor_roja)
@@ -296,7 +298,11 @@ def cuenta(request, cuenta_id):
                 abono.save()
             messages.success(request, "Abono e ingreso registrados.")
             return redirect("contabilidad:cuenta", cuenta_id=objeto.id)
-    return render(request, "contabilidad/cuenta.html", {"torneo": torneo, "cuenta": objeto, "form": form, "cobros": objeto.cobros_tarjetas.select_related("tarjeta__jugador").all(), "abonos": objeto.abonos.select_related("ingreso", "ingreso__anulado_por").all(), "puede_anular": request.user.is_superuser or request.user.is_staff})
+    cobros = objeto.cobros_tarjetas.filter(anulado_por_doble_amarilla=False).select_related("tarjeta__jugador")
+    pagos_por_revisar = objeto.cobros_tarjetas.filter(
+        anulado_por_doble_amarilla=True, pago__isnull=False, pago__ingreso__anulado=False,
+    ).count()
+    return render(request, "contabilidad/cuenta.html", {"torneo": torneo, "cuenta": objeto, "form": form, "cobros": cobros, "pagos_por_revisar": pagos_por_revisar, "abonos": objeto.abonos.select_related("ingreso", "ingreso__anulado_por").all(), "puede_anular": request.user.is_superuser or request.user.is_staff})
 
 
 @login_required
@@ -327,7 +333,7 @@ def editar_abono(request, abono_id):
 def pagar_tarjetas(request, cuenta_id):
     torneo = _torneo_permitido(request)
     objeto = get_object_or_404(CuentaEquipo.objects.select_related("categoria", "equipo"), id=cuenta_id, torneo=torneo)
-    cobros = list(objeto.cobros_tarjetas.filter(pago__isnull=True))
+    cobros = list(objeto.cobros_tarjetas.filter(pago__isnull=True, anulado_por_doble_amarilla=False))
     if not cobros:
         messages.info(request, "El equipo no tiene tarjetas pendientes.")
         return redirect("contabilidad:cuenta", cuenta_id=objeto.id)
@@ -487,7 +493,7 @@ def anular_movimiento(request, tipo, movimiento_id):
 
 
 def _tarjetas_filtradas(request, torneo):
-    cobros = CobroTarjeta.objects.filter(cuenta__torneo=torneo).select_related(
+    cobros = CobroTarjeta.objects.filter(cuenta__torneo=torneo, anulado_por_doble_amarilla=False).select_related(
         "cuenta__categoria", "cuenta__equipo", "tarjeta__jugador", "tarjeta__partido",
     )
     categoria_id = request.GET.get("categoria", "").strip()
@@ -517,6 +523,10 @@ def tarjetas(request):
         return denegar_permiso_torneo()
     _sincronizar(torneo)
     cobros = _tarjetas_filtradas(request, torneo)
+    pagos_por_revisar = CobroTarjeta.objects.filter(
+        cuenta__torneo=torneo, anulado_por_doble_amarilla=True,
+        pago__isnull=False, pago__ingreso__anulado=False,
+    ).count()
     totales = cobros.aggregate(
         cantidad=Count("id"),
         amarillas=Count("id", filter=Q(tipo="AMARILLA")),
@@ -541,7 +551,7 @@ def tarjetas(request):
         "torneo": torneo, "cobros": cobros, "resumen": resumen,
         "categorias": Categoria.objects.filter(torneo=torneo).order_by("nombre"),
         "equipos": Equipo.objects.filter(categoria__torneo=torneo).select_related("categoria").order_by("categoria__nombre", "nombre"),
-        "filtros": request.GET, "totales": totales,
+        "filtros": request.GET, "totales": totales, "pagos_por_revisar": pagos_por_revisar,
     })
 
 

@@ -1,4 +1,4 @@
-from django.db.models.signals import post_save
+from django.db.models.signals import post_delete, post_save
 from django.dispatch import receiver
 
 from torneos.models import Equipo, Tarjeta
@@ -17,13 +17,41 @@ def sincronizar_tarjeta(tarjeta):
     )
     CobroTarjeta.objects.update_or_create(
         tarjeta=tarjeta,
-        defaults={"cuenta": cuenta, "tipo": tarjeta.tipo, "valor": configuracion.valor_tarjeta(tarjeta.tipo)},
+        defaults={
+            "cuenta": cuenta, "tipo": tarjeta.tipo,
+            "valor": configuracion.valor_tarjeta(tarjeta.tipo),
+            "anulado_por_doble_amarilla": tarjeta.tipo == "AMARILLA" and Tarjeta.objects.filter(
+                partido_id=tarjeta.partido_id, jugador_id=tarjeta.jugador_id,
+                equipo_id=tarjeta.equipo_id, tipo="ROJA", origen_roja="DOBLE_AMARILLA",
+            ).exists(),
+        },
     )
+    if tarjeta.tipo == "ROJA":
+        _actualizar_amarillas_doble_amarilla(tarjeta)
+
+
+def _actualizar_amarillas_doble_amarilla(tarjeta):
+    hay_expulsion = Tarjeta.objects.filter(
+        partido_id=tarjeta.partido_id, jugador_id=tarjeta.jugador_id,
+        equipo_id=tarjeta.equipo_id, tipo="ROJA", origen_roja="DOBLE_AMARILLA",
+    ).exists()
+    CobroTarjeta.objects.filter(
+        tarjeta__partido_id=tarjeta.partido_id,
+        tarjeta__jugador_id=tarjeta.jugador_id,
+        tarjeta__equipo_id=tarjeta.equipo_id,
+        tarjeta__tipo="AMARILLA",
+    ).update(anulado_por_doble_amarilla=hay_expulsion)
 
 
 @receiver(post_save, sender=Tarjeta)
 def tarjeta_a_contabilidad(sender, instance, **kwargs):
     sincronizar_tarjeta(instance)
+
+
+@receiver(post_delete, sender=Tarjeta)
+def restaurar_cobros_amarillas(sender, instance, **kwargs):
+    if instance.tipo == "ROJA":
+        _actualizar_amarillas_doble_amarilla(instance)
 
 
 @receiver(post_save, sender=Equipo)
