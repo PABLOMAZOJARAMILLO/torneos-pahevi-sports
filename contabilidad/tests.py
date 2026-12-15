@@ -55,6 +55,33 @@ class ContabilidadIndependienteTests(TestCase):
         self.assertEqual(cobros.get().tipo, "ROJA")
         self.assertEqual(cobros.get().valor, Decimal("8000"))
 
+    def test_dos_amarillas_registradas_fuera_del_editor_generan_cobro_rojo(self):
+        for minuto in (20, 35):
+            Tarjeta.objects.create(
+                partido=self.partido, jugador=self.jugador, equipo=self.equipo,
+                tipo="AMARILLA", minuto=minuto,
+            )
+        roja = Tarjeta.objects.get(partido=self.partido, jugador=self.jugador, tipo="ROJA")
+        self.assertEqual(roja.origen_roja, "DOBLE_AMARILLA")
+        cuenta = CuentaEquipo.objects.get(torneo=self.torneo, equipo=self.equipo)
+        self.assertEqual(cuenta.saldo_tarjetas, Decimal("8000"))
+        cobros = CobroTarjeta.objects.filter(cuenta=cuenta, anulado_por_doble_amarilla=False)
+        self.assertEqual(list(cobros.values_list("tipo", flat=True)), ["ROJA"])
+
+    def test_dos_amarillas_corrigen_origen_de_roja_preexistente(self):
+        roja = Tarjeta.objects.create(
+            partido=self.partido, jugador=self.jugador, equipo=self.equipo,
+            tipo="ROJA", origen_roja="DIRECTA",
+        )
+        for minuto in (20, 35):
+            Tarjeta.objects.create(
+                partido=self.partido, jugador=self.jugador, equipo=self.equipo,
+                tipo="AMARILLA", minuto=minuto,
+            )
+        roja.refresh_from_db()
+        self.assertEqual(roja.origen_roja, "DOBLE_AMARILLA")
+        self.assertEqual(CobroTarjeta.objects.filter(anulado_por_doble_amarilla=False).count(), 1)
+
     def test_amarillas_en_partidos_distintos_se_acumulan_por_separado(self):
         segundo_partido = Partido.objects.create(
             categoria=self.categoria,

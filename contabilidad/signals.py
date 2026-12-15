@@ -7,6 +7,25 @@ from .models import CobroTarjeta, Configuracion, ConfiguracionInscripcionCategor
 
 
 def sincronizar_tarjeta(tarjeta):
+    if tarjeta.tipo == "AMARILLA":
+        amarillas = Tarjeta.objects.filter(
+            partido_id=tarjeta.partido_id, jugador_id=tarjeta.jugador_id,
+            equipo_id=tarjeta.equipo_id, tipo="AMARILLA",
+        )
+        if amarillas.count() >= 2:
+            roja = Tarjeta.objects.filter(
+                partido_id=tarjeta.partido_id, jugador_id=tarjeta.jugador_id,
+                equipo_id=tarjeta.equipo_id, tipo="ROJA",
+            ).order_by("id").first()
+            if roja is None:
+                Tarjeta.objects.create(
+                    partido_id=tarjeta.partido_id, jugador_id=tarjeta.jugador_id,
+                    equipo_id=tarjeta.equipo_id, tipo="ROJA",
+                    origen_roja="DOBLE_AMARILLA", minuto=tarjeta.minuto,
+                )
+            elif roja.origen_roja != "DOBLE_AMARILLA":
+                roja.origen_roja = "DOBLE_AMARILLA"
+                roja.save(update_fields=["origen_roja"])
     torneo = tarjeta.partido.categoria.torneo
     configuracion, _ = Configuracion.objects.get_or_create(torneo=torneo)
     categoria = tarjeta.partido.categoria
