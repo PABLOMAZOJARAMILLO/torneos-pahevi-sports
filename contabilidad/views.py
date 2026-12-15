@@ -70,7 +70,7 @@ def _recalcular_tarifas_tarjetas(torneo, configuracion=None, force=False):
     cobros_torneo.filter(tipo__iexact="ROJA").update(
         tipo="ROJA", valor=configuracion.valor_roja,
     )
-    for pago in pagos_activos.select_related("ingreso").prefetch_related("cobros"):
+    for pago in pagos_activos.select_related("ingreso").prefetch_related("cobros__tarjeta__partido"):
         cobros = list(pago.cobros.all())
         amarillas = sum(1 for cobro in cobros if cobro.tipo.upper() == "AMARILLA")
         rojas = sum(1 for cobro in cobros if cobro.tipo.upper() == "ROJA")
@@ -85,7 +85,11 @@ def _recalcular_tarifas_tarjetas(torneo, configuracion=None, force=False):
             "valor_unitario_roja", "total",
         ])
         pago.ingreso.valor = total
+        fechas_pagadas = ", ".join(sorted({
+            cobro.tarjeta.partido.fecha.isoformat() for cobro in cobros if cobro.tarjeta.partido.fecha
+        }))
         pago.ingreso.detalle = (
+            f"Fecha de partido: {fechas_pagadas or 'sin fecha'}; "
             f"Amarillas: {amarillas} x ${configuracion.valor_amarilla}; "
             f"rojas: {rojas} x ${configuracion.valor_roja}; total: ${total}"
         )
@@ -299,10 +303,15 @@ def cuenta(request, cuenta_id):
             messages.success(request, "Abono e ingreso registrados.")
             return redirect("contabilidad:cuenta", cuenta_id=objeto.id)
     cobros = objeto.cobros_tarjetas.filter(anulado_por_doble_amarilla=False).select_related("tarjeta__jugador")
+    fechas_tarjetas_pendientes = list(objeto.cobros_tarjetas.filter(
+        pago__isnull=True, anulado_por_doble_amarilla=False,
+    ).values("tarjeta__partido__fecha").annotate(
+        cantidad=Count("id"), total=Sum("valor"),
+    ).order_by("tarjeta__partido__fecha"))
     pagos_por_revisar = objeto.cobros_tarjetas.filter(
         anulado_por_doble_amarilla=True, pago__isnull=False, pago__ingreso__anulado=False,
     ).count()
-    return render(request, "contabilidad/cuenta.html", {"torneo": torneo, "cuenta": objeto, "form": form, "cobros": cobros, "pagos_por_revisar": pagos_por_revisar, "abonos": objeto.abonos.select_related("ingreso", "ingreso__anulado_por").all(), "puede_anular": request.user.is_superuser or request.user.is_staff})
+    return render(request, "contabilidad/cuenta.html", {"torneo": torneo, "cuenta": objeto, "form": form, "cobros": cobros, "fechas_tarjetas_pendientes": fechas_tarjetas_pendientes, "pagos_por_revisar": pagos_por_revisar, "abonos": objeto.abonos.select_related("ingreso", "ingreso__anulado_por").all(), "puede_anular": request.user.is_superuser or request.user.is_staff})
 
 
 @login_required
@@ -333,20 +342,33 @@ def editar_abono(request, abono_id):
 def pagar_tarjetas(request, cuenta_id):
     torneo = _torneo_permitido(request)
     objeto = get_object_or_404(CuentaEquipo.objects.select_related("categoria", "equipo"), id=cuenta_id, torneo=torneo)
-    cobros = list(objeto.cobros_tarjetas.filter(pago__isnull=True, anulado_por_doble_amarilla=False))
-    if not cobros:
-        messages.info(request, "El equipo no tiene tarjetas pendientes.")
+    fecha_texto = (request.POST.get("fecha_partido") or "").strip()
+    try:
+        fecha_partido = parse_date(fecha_texto) if fecha_texto and fecha_texto != "todas" else None
+    except ValueError:
+        fecha_partido = None
+    if fecha_texto and fecha_texto != "todas" and fecha_partido is None:
+        messages.error(request, "Selecciona una fecha de partido válida.")
         return redirect("contabilidad:cuenta", cuenta_id=objeto.id)
-    amarillas = sum(1 for c in cobros if c.tipo == "AMARILLA")
-    rojas = sum(1 for c in cobros if c.tipo == "ROJA")
-    total = sum((c.valor for c in cobros), Decimal("0"))
-    config = Configuracion.objects.get(torneo=torneo)
     with transaction.atomic():
-        detalle = f"Amarillas: {amarillas} x ${config.valor_amarilla}; rojas: {rojas} x ${config.valor_roja}; total: ${total}"
+        pendientes = objeto.cobros_tarjetas.select_for_update().filter(
+            pago__isnull=True, anulado_por_doble_amarilla=False,
+        )
+        if fecha_partido:
+            pendientes = pendientes.filter(tarjeta__partido__fecha=fecha_partido)
+        cobros = list(pendientes)
+        if not cobros:
+            messages.info(request, "No hay tarjetas pendientes para la fecha seleccionada.")
+            return redirect("contabilidad:cuenta", cuenta_id=objeto.id)
+        amarillas = sum(1 for c in cobros if c.tipo == "AMARILLA")
+        rojas = sum(1 for c in cobros if c.tipo == "ROJA")
+        total = sum((c.valor for c in cobros), Decimal("0"))
+        config = Configuracion.objects.get(torneo=torneo)
+        detalle = f"Fecha de partido: {fecha_partido.isoformat() if fecha_partido else 'todas'}; Amarillas: {amarillas} x ${config.valor_amarilla}; rojas: {rojas} x ${config.valor_roja}; total: ${total}"
         ingreso = Ingreso.objects.create(torneo=torneo, categoria=objeto.categoria, equipo=objeto.equipo, tipo="TARJETAS", concepto=f"Pago de tarjetas - {objeto.equipo.nombre}", detalle=detalle, valor=total, forma_pago=request.POST.get("forma_pago", "Efectivo"), registrado_por=request.user)
         pago = PagoTarjetas.objects.create(cuenta=objeto, ingreso=ingreso, cantidad_amarillas=amarillas, cantidad_rojas=rojas, valor_unitario_amarilla=config.valor_amarilla, valor_unitario_roja=config.valor_roja, total=total, observacion=(request.POST.get("observacion") or "")[:250], registrado_por=request.user)
         CobroTarjeta.objects.filter(id__in=[c.id for c in cobros]).update(pago=pago)
-    messages.success(request, "Pago de tarjetas e ingreso registrados automáticamente.")
+    messages.success(request, "Pago de tarjetas de la fecha seleccionada e ingreso registrados.")
     return redirect("contabilidad:cuenta", cuenta_id=objeto.id)
 
 

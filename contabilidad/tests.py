@@ -137,6 +137,48 @@ class ContabilidadIndependienteTests(TestCase):
         self.assertEqual(Ingreso.objects.filter(tipo="TARJETAS").count(), 1)
         self.assertIn("Amarillas: 1", pago.ingreso.detalle)
 
+    def test_pago_tarjetas_por_fecha_deja_las_otras_fechas_pendientes(self):
+        primera = Tarjeta.objects.create(
+            partido=self.partido, jugador=self.jugador, equipo=self.equipo, tipo="AMARILLA",
+        )
+        segundo_partido = Partido.objects.create(
+            categoria=self.categoria, equipo_local=self.equipo, equipo_visitante=self.rival,
+            fecha=date(2026, 1, 9), hora=time(16), estado="FINALIZADO",
+        )
+        segunda = Tarjeta.objects.create(
+            partido=segundo_partido, jugador=self.jugador, equipo=self.equipo, tipo="ROJA",
+        )
+        cuenta = CuentaEquipo.objects.get(torneo=self.torneo, equipo=self.equipo)
+        pantalla = self.client.get(f"/contabilidad/cuentas/{cuenta.id}/")
+        self.assertEqual(len(pantalla.context["fechas_tarjetas_pendientes"]), 2)
+        self.assertContains(pantalla, 'value="2026-01-02"')
+        self.assertContains(pantalla, 'value="2026-01-09"')
+
+        respuesta = self.client.post(f"/contabilidad/cuentas/{cuenta.id}/pagar-tarjetas/", {
+            "fecha_partido": "2026-01-02", "forma_pago": "Efectivo",
+        })
+        self.assertEqual(respuesta.status_code, 302)
+        self.assertEqual(PagoTarjetas.objects.count(), 1)
+        self.assertIsNotNone(CobroTarjeta.objects.get(tarjeta=primera).pago_id)
+        self.assertIsNone(CobroTarjeta.objects.get(tarjeta=segunda).pago_id)
+        self.assertEqual(cuenta.saldo_tarjetas, Decimal("8000"))
+        self.assertIn("Fecha de partido: 2026-01-02", PagoTarjetas.objects.get().ingreso.detalle)
+
+        self.client.post(f"/contabilidad/cuentas/{cuenta.id}/pagar-tarjetas/", {
+            "fecha_partido": "2026-01-02",
+        })
+        self.assertEqual(PagoTarjetas.objects.count(), 1)
+
+    def test_fecha_invalida_no_registra_pago_de_tarjetas(self):
+        Tarjeta.objects.create(partido=self.partido, jugador=self.jugador,
+                               equipo=self.equipo, tipo="AMARILLA")
+        cuenta = CuentaEquipo.objects.get(torneo=self.torneo, equipo=self.equipo)
+        self.client.post(f"/contabilidad/cuentas/{cuenta.id}/pagar-tarjetas/", {
+            "fecha_partido": "2026-02-30",
+        })
+        self.assertFalse(PagoTarjetas.objects.exists())
+        self.assertEqual(cuenta.saldo_tarjetas, Decimal("5000"))
+
     def test_cambiar_valores_tarjetas_recalcula_pagos_e_ingresos_activos(self):
         amarilla = Tarjeta.objects.create(
             partido=self.partido, jugador=self.jugador, equipo=self.equipo, tipo="AMARILLA"
@@ -164,6 +206,7 @@ class ContabilidadIndependienteTests(TestCase):
         self.assertEqual(pago.valor_unitario_roja, Decimal("10000"))
         self.assertEqual(pago.total, Decimal("16000"))
         self.assertEqual(pago.ingreso.valor, Decimal("16000"))
+        self.assertIn("Fecha de partido: 2026-01-02", pago.ingreso.detalle)
         self.assertIn("Amarillas: 1 x $6000", pago.ingreso.detalle)
         self.assertEqual(self.client.get("/contabilidad/").context["ingresos"], Decimal("16000"))
 
