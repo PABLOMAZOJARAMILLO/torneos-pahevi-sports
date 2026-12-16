@@ -2345,6 +2345,14 @@ document.addEventListener('DOMContentLoaded', function() {
     let sincronizando = false;
     let ultimoError = '';
 
+    function nombreAccion(accion) {
+        if (accion.destino.endsWith('/guardar-alineacion-movil/')) return 'Alineación';
+        if (accion.destino.endsWith('/agregar-sustitucion-movil/')) return 'Sustitución';
+        if (accion.destino.endsWith('/agregar-gol-movil/')) return 'Gol';
+        if (accion.destino.endsWith('/agregar-tarjeta-movil/')) return 'Tarjeta';
+        return 'Anotación';
+    }
+
     function pendientes() {
         try {
             const valor = JSON.parse(localStorage.getItem(claveCola) || '[]');
@@ -2364,6 +2372,32 @@ document.addEventListener('DOMContentLoaded', function() {
         estado.textContent = resumen + (sincronizando ? ' Enviando…' : '')
             + (ultimoError ? ' ' + ultimoError : '')
             + (!navigator.onLine ? ' Se enviarán al volver la señal.' : '');
+        cola.filter(accion => accion.error).forEach(accion => {
+            const detalle = document.createElement('div');
+            detalle.textContent = nombreAccion(accion) + ': ' + accion.error + ' ';
+            const reintentar = document.createElement('button');
+            reintentar.type = 'button';
+            reintentar.textContent = 'Reintentar';
+            reintentar.addEventListener('click', () => {
+                const actual = pendientes();
+                const item = actual.find(pendiente => pendiente.clave === accion.clave);
+                if (item) delete item.error;
+                localStorage.setItem(claveCola, JSON.stringify(actual));
+                mostrarEstado();
+                sincronizar();
+            });
+            const descartar = document.createElement('button');
+            descartar.type = 'button';
+            descartar.textContent = 'Descartar esta acción';
+            descartar.addEventListener('click', () => {
+                if (!window.confirm('Esta acción no fue aceptada por el servidor. Comprueba el partido antes de descartarla; no se puede recuperar después.')) return;
+                localStorage.setItem(claveCola, JSON.stringify(pendientes().filter(item => item.clave !== accion.clave)));
+                mostrarEstado();
+                sincronizar();
+            });
+            detalle.append(reintentar, descartar);
+            estado.appendChild(detalle);
+        });
     }
 
     function minutoVisible() {
@@ -2389,7 +2423,7 @@ document.addEventListener('DOMContentLoaded', function() {
     }
 
     async function sincronizar() {
-        if (sincronizando || !navigator.onLine || !pendientes().length) {
+        if (sincronizando || !navigator.onLine || !pendientes().some(accion => !accion.error)) {
             mostrarEstado();
             return;
         }
@@ -2399,6 +2433,7 @@ document.addEventListener('DOMContentLoaded', function() {
         let guardadas = 0;
         try {
             for (const accion of colaOrdenada()) {
+                if (accion.error) continue;
                 const cuerpo = new URLSearchParams({
                     clave: accion.clave,
                     usuario_id: usuarioId,
@@ -2418,6 +2453,15 @@ document.addEventListener('DOMContentLoaded', function() {
                 const resultado = await respuesta.json();
                 if (!respuesta.ok || !resultado.guardado) {
                     ultimoError = resultado.error || 'El servidor no confirmó la anotación. Revisa el partido antes de reintentar.';
+                    if (respuesta.status >= 400 && respuesta.status < 500 && respuesta.status !== 401 && respuesta.status !== 403) {
+                        const colaActual = pendientes();
+                        const item = colaActual.find(pendiente => pendiente.clave === accion.clave);
+                        if (item) item.error = ultimoError;
+                        localStorage.setItem(claveCola, JSON.stringify(colaActual));
+                        ultimoError = '';
+                        mostrarEstado();
+                        continue;
+                    }
                     break;
                 }
                 const colaActual = pendientes();

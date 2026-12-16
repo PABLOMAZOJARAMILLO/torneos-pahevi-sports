@@ -1188,6 +1188,29 @@ class SincronizacionEditorSinConexionTests(TestCase):
         self.assertFalse(Gol.objects.filter(partido=self.partido).exists())
         self.assertFalse(AccionSinConexionPartido.objects.filter(clave=clave).exists())
 
+    def test_alineacion_invalida_no_impide_sincronizar_otra_accion(self):
+        jugadores = [self.jugador]
+        for numero in range(2, 13):
+            jugadores.append(Jugador.objects.create(
+                equipo=self.jugador.equipo, nombres=f"Jugador {numero}",
+                cedula=f"offline-{numero}", fecha_nacimiento=date(1990, 1, 1),
+            ))
+        clave_alineacion = uuid.uuid4()
+        datos = [["equipo", str(self.jugador.equipo_id)]] + [
+            [f"rol_{jugador.id}", "TITULAR"] for jugador in jugadores
+        ]
+        respuesta = self.client.post(f"/partido/{self.partido.id}/sincronizar-accion/", {
+            "clave": str(clave_alineacion), "usuario_id": str(self.planillero.id),
+            "destino": f"/partido/{self.partido.id}/guardar-alineacion-movil/",
+            "datos": json.dumps(datos),
+        })
+
+        self.assertEqual(respuesta.status_code, 422)
+        self.assertIn("11 titulares", respuesta.json()["error"])
+        self.assertFalse(AccionSinConexionPartido.objects.filter(clave=clave_alineacion).exists())
+        self.assertEqual(self.enviar_gol(uuid.uuid4()).status_code, 200)
+        self.assertEqual(Gol.objects.filter(partido=self.partido).count(), 1)
+
     def test_otra_cuenta_no_puede_enviar_anotaciones_pendientes(self):
         self.client.force_login(User.objects.create_user("otro-usuario-offline", password="clave"))
         respuesta = self.enviar_gol(uuid.uuid4())
@@ -1200,6 +1223,7 @@ class SincronizacionEditorSinConexionTests(TestCase):
 
         self.assertContains(respuesta, 'data-estado-sincronizacion')
         self.assertContains(respuesta, f'/partido/{self.partido.id}/sincronizar-accion/')
+        self.assertContains(respuesta, 'Descartar esta acción')
 
 
 class PlanillasJuegoUploadTests(TestCase):
