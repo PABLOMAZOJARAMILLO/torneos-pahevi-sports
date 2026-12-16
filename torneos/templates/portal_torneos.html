@@ -260,10 +260,11 @@
                 <a class="portal-admin" href="{% url 'gestion_panel' %}">Gestion</a>
             {% elif tiene_equipos_delegado %}
                 <a class="portal-admin" href="{% url 'delegado_mis_equipos' %}">Mis equipos</a>
-            {% elif tiene_partidos_planillero %}
-                <a class="portal-admin" href="{% url 'planillero_mis_partidos' %}">Mis partidos y cobros</a>
-            {% else %}
+            {% elif not tiene_partidos_planillero %}
                 <a class="portal-admin" href="{% url 'login' %}?next={% url 'gestion_panel' %}">Ingresar</a>
+            {% endif %}
+            {% if tiene_partidos_planillero or not request.user.is_authenticated %}
+                <a class="portal-admin" href="{% url 'planillero_mis_partidos' %}">Mis partidos</a>
             {% endif %}
         </div>
 

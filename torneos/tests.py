@@ -1287,6 +1287,20 @@ class PlanillasJuegoUploadTests(TestCase):
         self.assertContains(response, "Acceso exitoso")
         self.assertContains(response, "/planillero/partidos/")
 
+    def test_planillero_autenticado_no_vuelve_a_ver_el_login(self):
+        self.client.force_login(self.planillero)
+        response = self.client.get("/ingresar/")
+        self.assertRedirects(response, "/planillero/partidos/", fetch_redirect_response=False)
+
+    def test_portada_publica_muestra_mis_partidos_junto_a_ingresar(self):
+        response = self.client.get("/?torneo=%s" % self.torneo.id)
+        self.assertContains(response, "Mis partidos")
+        self.assertContains(response, "/planillero/partidos/")
+        self.assertContains(response, "Ingresar admin")
+        acceso = self.client.get("/planillero/partidos/")
+        self.assertEqual(acceso.status_code, 302)
+        self.assertIn("/ingresar/", acceso.url)
+
     def test_planillero_ve_editor_de_partidos_asignados_editables(self):
         partido = self.crear_partido_programado()
         self.client.force_login(self.planillero)

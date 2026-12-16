@@ -5262,8 +5262,8 @@ body.solo-lectura .menu-principal{top:96px!important}
         Mis equipos
     </a>
     {% endif %}
-    {% if tiene_partidos_planillero %}
-    <a class="boton" href="{% url 'planillero_mis_partidos' %}">Mis partidos y cobros</a>
+    {% if tiene_partidos_planillero or not request.user.is_authenticated %}
+    <a class="boton" href="{% url 'planillero_mis_partidos' %}">Mis partidos</a>
     {% endif %}
     {% if not tiene_partidos_planillero %}
     <a class="boton secundario" href="{% url 'login' %}?next={% url 'gestion_panel' %}">

@@ -115,7 +115,7 @@
             <div class="error">{{ form.non_field_errors }}</div>
         {% endif %}
 
-        <form method="post" autocomplete="off">
+        <form method="post" autocomplete="on">
             {% csrf_token %}
             <input type="hidden" name="next" value="{{ next }}">
 
@@ -125,7 +125,7 @@
                 name="{{ form.username.html_name }}"
                 id="{{ form.username.id_for_label }}"
                 value="{% if form.is_bound %}{{ form.username.value|default_if_none:'' }}{% endif %}"
-                autocomplete="off"
+                autocomplete="username"
                 autocapitalize="none"
                 autocorrect="off"
                 spellcheck="false"
@@ -140,7 +140,7 @@
                 type="password"
                 name="{{ form.password.html_name }}"
                 id="{{ form.password.id_for_label }}"
-                autocomplete="new-password"
+                autocomplete="current-password"
                 required
             >
             {% if form.password.errors %}

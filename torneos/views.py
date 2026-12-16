@@ -425,6 +425,7 @@ def url_alineacion_delegado_si_aplica(user, partido):
 
 class IngresoTorneosView(LoginView):
     template_name = "registration/login.html"
+    redirect_authenticated_user = True
 
     def get_success_url(self):
         if (
