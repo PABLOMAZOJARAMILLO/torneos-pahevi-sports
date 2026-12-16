@@ -98,7 +98,7 @@
 <form id="asignar-planillero" class="card asignacion-multiple" method="post" action="{% url 'gestion_partidos_asignar_planillero' %}">
     {% csrf_token %}
     <input type="hidden" name="next" value="{{ request.get_full_path }}">
-    <h2>Asignar planillero a varios partidos</h2>
+    <h2>Asignar o quitar planillero de varios partidos</h2>
     <label for="planillero-multiple">Planillero</label>
     <select id="planillero-multiple" name="planillero" required>
         <option value="">Selecciona un planillero</option>
@@ -107,7 +107,8 @@
         {% endfor %}
     </select>
     <button class="btn secondary" type="button" id="seleccionar-todos-partidos">Seleccionar todos los visibles</button>
-    <button class="btn" type="submit">Asignar a seleccionados</button>
+    <button class="btn" type="submit" name="accion" value="asignar">Asignar a seleccionados</button>
+    <button class="btn secondary" type="submit" name="accion" value="quitar">Quitar de seleccionados</button>
 </form>
 {% endif %}
 

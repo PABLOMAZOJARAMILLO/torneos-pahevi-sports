@@ -8983,7 +8983,8 @@ class AsignacionMultiplePlanilleroTests(TestCase):
         respuesta = self.client.get("/gestion/partidos/")
 
         self.assertEqual(respuesta.status_code, 200)
-        self.assertContains(respuesta, "Asignar planillero a varios partidos")
+        self.assertContains(respuesta, "Asignar o quitar planillero de varios partidos")
+        self.assertContains(respuesta, 'name="accion" value="quitar"')
         self.assertContains(respuesta, self.planillero.username)
         self.assertContains(
             respuesta,
@@ -9011,6 +9012,23 @@ class AsignacionMultiplePlanilleroTests(TestCase):
         self.assertFalse(
             self.partido_otro_torneo.planilleros.filter(id=self.planillero.id).exists()
         )
+
+    def test_quita_planillero_de_partido_sin_programar_sin_afectar_otros(self):
+        self.partido_uno.estado_programacion = "SUGERIDA"
+        self.partido_uno.save(update_fields=["estado_programacion"])
+        self.partido_uno.planilleros.add(self.planillero)
+        self.partido_otro_torneo.planilleros.add(self.planillero)
+
+        respuesta = self.client.post("/gestion/partidos/asignar-planillero/", {
+            "accion": "quitar",
+            "planillero": self.planillero.id,
+            "partidos": [self.partido_uno.id, self.partido_otro_torneo.id],
+        })
+
+        self.assertEqual(respuesta.status_code, 302)
+        self.assertFalse(self.partido_uno.planilleros.filter(id=self.planillero.id).exists())
+        self.assertTrue(self.partido_uno.planilleros.filter(id=self.planillero_previo.id).exists())
+        self.assertTrue(self.partido_otro_torneo.planilleros.filter(id=self.planillero.id).exists())
 
 
 class ControlReemplazosJugadoresTests(TestCase):

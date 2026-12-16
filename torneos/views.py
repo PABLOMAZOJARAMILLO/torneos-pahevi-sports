@@ -10717,6 +10717,10 @@ def gestion_partidos_asignar_planillero(request):
         return denegar_permiso_torneo()
     partido_ids = request.POST.getlist("partidos")
     planillero_id = request.POST.get("planillero")
+    accion = request.POST.get("accion", "asignar")
+    if accion not in {"asignar", "quitar"}:
+        messages.error(request, "Acción de planillero no válida.")
+        return redirect("gestion_partidos")
     if not partido_ids or not planillero_id:
         messages.error(request, "Selecciona un planillero y al menos un partido.")
         return redirect("gestion_partidos")
@@ -10724,13 +10728,19 @@ def gestion_partidos_asignar_planillero(request):
     partidos = Partido.objects.select_related("categoria", "equipo_local", "equipo_visitante").filter(id__in=partido_ids)
     if torneo:
         partidos = partidos.filter(categoria__torneo=torneo)
-    asignados = 0
+    modificados = 0
     for partido in partidos:
-        if not partido.planilleros.filter(id=planillero.id).exists():
+        estaba_asignado = partido.planilleros.filter(id=planillero.id).exists()
+        if accion == "asignar" and not estaba_asignado:
             partido.planilleros.add(planillero)
-            asignados += 1
+            modificados += 1
             registrar_actividad(request, "ASIGNAR_PLANILLERO", partido, descripcion=f"Asignó a {planillero.get_full_name() or planillero.username} como planillero de {partido}.")
-    messages.success(request, f"Planillero asignado a {asignados} partido(s).")
+        elif accion == "quitar" and estaba_asignado:
+            partido.planilleros.remove(planillero)
+            modificados += 1
+            registrar_actividad(request, "QUITAR_PLANILLERO", partido, descripcion=f"Quitó a {planillero.get_full_name() or planillero.username} como planillero de {partido}.")
+    verbo = "retirado de" if accion == "quitar" else "asignado a"
+    messages.success(request, f"Planillero {verbo} {modificados} partido(s).")
     siguiente = (request.POST.get("next") or "").strip()
     if siguiente and url_has_allowed_host_and_scheme(siguiente, allowed_hosts={request.get_host()}, require_https=request.is_secure()):
         return redirect(siguiente)
