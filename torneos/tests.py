@@ -1310,6 +1310,7 @@ class PlanillasJuegoUploadTests(TestCase):
         self.assertContains(response, "Editor juego")
         self.assertContains(response, f"/partido/{partido.id}/editor-movil/")
         self.assertContains(response, "Cargar planilla")
+        self.assertContains(response, '<a class="btn secondary" href="/">Volver al panel principal</a>', html=True)
 
     def test_administrador_ve_partidos_y_cobros_sin_asignacion(self):
         administrador = User.objects.create_superuser("admin-partidos-cobros", password="clave")

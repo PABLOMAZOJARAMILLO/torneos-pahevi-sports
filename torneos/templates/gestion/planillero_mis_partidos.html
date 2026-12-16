@@ -50,7 +50,10 @@
 <div class="quick-actions">
     <a class="btn" href="{% url 'gestion_planillas_juego' %}">Planillas de juego</a>
     {% if es_admin_cobros %}<a class="btn secondary" href="{% url 'gestion_panel' %}">Volver al panel</a>
-    {% else %}<a class="btn secondary" href="{% url 'cerrar_sesion' %}">Salir</a>{% endif %}
+    {% else %}
+    <a class="btn secondary" href="{% url 'panel' %}">Volver al panel principal</a>
+    <a class="btn secondary" href="{% url 'cerrar_sesion' %}">Salir</a>
+    {% endif %}
 </div>
 
 <form method="get">
