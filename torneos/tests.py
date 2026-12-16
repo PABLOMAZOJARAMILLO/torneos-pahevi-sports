@@ -1224,6 +1224,7 @@ class SincronizacionEditorSinConexionTests(TestCase):
         self.assertContains(respuesta, 'data-estado-sincronizacion')
         self.assertContains(respuesta, f'/partido/{self.partido.id}/sincronizar-accion/')
         self.assertContains(respuesta, 'Descartar esta acción')
+        self.assertContains(respuesta, 'guardadas && !pendientes().some(accion => !accion.error)')
 
 
 class PlanillasJuegoUploadTests(TestCase):

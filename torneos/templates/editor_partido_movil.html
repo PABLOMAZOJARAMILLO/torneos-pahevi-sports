@@ -2484,7 +2484,7 @@ document.addEventListener('DOMContentLoaded', function() {
         } finally {
             sincronizando = false;
             mostrarEstado();
-            if (guardadas && !pendientes().length) window.location.reload();
+            if (guardadas && !pendientes().some(accion => !accion.error)) window.location.reload();
         }
     }
 
