@@ -1320,6 +1320,48 @@ class PlanillasJuegoUploadTests(TestCase):
         self.assertContains(response, partido.equipo_local.nombre)
         self.assertNotContains(response, otro_partido.equipo_local.nombre)
 
+    def test_mis_partidos_agrupa_categorias_y_ordena_por_fecha_fixture_sin_estado(self):
+        partido_wo = self.crear_partido_programado()
+        partido_wo.numero_fecha = "Fecha 10"
+        partido_wo.estado = "WO"
+        partido_wo.fecha = date(2026, 6, 1)
+        partido_wo.save(update_fields=["numero_fecha", "estado", "fecha"])
+        partido_comite = Partido.objects.create(
+            categoria=self.categoria, equipo_local=self.equipo_local,
+            equipo_visitante=self.equipo_visitante, fecha=date(2026, 7, 1),
+            hora=time(20), estado="DECIDIDO_COMITE", numero_fecha="Fecha 2",
+        )
+        partido_comite.planilleros.add(self.planillero)
+        otra_categoria = Categoria.objects.create(
+            nombre="Plus 50", edad_minima=50, edad_maxima=80, torneo=self.torneo,
+        )
+        otro_local = Equipo.objects.create(nombre="Otro local", categoria=otra_categoria)
+        otro_visitante = Equipo.objects.create(nombre="Otro visitante", categoria=otra_categoria)
+        otro_partido = Partido.objects.create(
+            categoria=otra_categoria, equipo_local=otro_local,
+            equipo_visitante=otro_visitante, fecha=date(2026, 6, 10),
+            hora=time(16), estado="FINALIZADO", numero_fecha="Fecha 5",
+        )
+        otro_partido.planilleros.add(self.planillero)
+        self.client.force_login(self.planillero)
+
+        response = self.client.get(f"/planillero/partidos/?torneo={self.torneo.id}")
+
+        grupos = response.context["grupos_categorias"]
+        self.assertEqual([grupo.categoria.id for grupo in grupos], [self.categoria.id, otra_categoria.id])
+        self.assertEqual(
+            [item.partido.id for item in grupos[0].partidos],
+            [partido_wo.id, partido_comite.id, self.partido.id],
+        )
+        self.assertEqual(
+            [fecha.etiqueta for fecha in grupos[0].fechas],
+            ["Fecha 10", "Fecha 2", "Fecha 1"],
+        )
+        self.assertEqual(grupos[0].fechas[0].partidos[0].partido.id, partido_wo.id)
+        self.assertContains(response, '<details class="categoria-partidos" open>', html=False)
+        self.assertContains(response, '<details class="categoria-partidos"', count=2)
+        self.assertContains(response, '<details class="fecha-partidos"', count=4)
+
     def test_planillero_ve_resultado_finalizado_enviado_sin_poder_editar(self):
         self.partido.informacion_enviada_en = timezone.now()
         self.partido.save(update_fields=["informacion_enviada_en"])

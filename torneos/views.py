@@ -8548,18 +8548,54 @@ def planillero_mis_partidos(request):
     if estado:
         partidos = partidos.filter(estado=estado)
 
-    partidos = partidos.order_by("estado", "fecha", "hora", "categoria__nombre", "equipo_local__nombre")
+    partidos = partidos.order_by("id")
 
-    items = []
+    categorias = {}
     for partido in partidos:
-        items.append(SimpleNamespace(
+        item = SimpleNamespace(
             partido=partido,
             puede_editar=puede_diligenciar_partido(request.user, partido),
             planillas_count=len(getattr(partido, "planillas_juego_cargadas", [])),
-        ))
+        )
+        if partido.categoria_id not in categorias:
+            categorias[partido.categoria_id] = SimpleNamespace(
+                categoria=partido.categoria, partidos=[],
+            )
+        categorias[partido.categoria_id].partidos.append(item)
+
+    orden_fases = {"GRUPOS": 0, "CUARTOS": 1, "SEMIFINAL": 2, "TERCER_PUESTO": 3, "FINAL": 4}
+
+    def clave_partido(item):
+        partido = item.partido
+        numero_fixture = re.search(r"\d+", partido.numero_fecha or "")
+        return (
+            orden_fases.get(partido.fase, 0),
+            int(numero_fixture.group()) if numero_fixture else -1,
+            partido.fecha,
+            partido.hora,
+            partido.id,
+        )
+
+    grupos_categorias = list(categorias.values())
+    for grupo in grupos_categorias:
+        grupo.partidos.sort(key=clave_partido, reverse=True)
+        fechas = {}
+        for item in grupo.partidos:
+            partido = item.partido
+            clave_fecha = (partido.fase, partido.numero_fecha or "")
+            if clave_fecha not in fechas:
+                fechas[clave_fecha] = SimpleNamespace(
+                    etiqueta=partido.numero_fecha or "Sin fecha fixture", partidos=[],
+                )
+            fechas[clave_fecha].partidos.append(item)
+        grupo.fechas = list(fechas.values())
+    grupos_categorias.sort(
+        key=lambda grupo: (clave_partido(grupo.partidos[0]), grupo.categoria.nombre.casefold()),
+        reverse=True,
+    )
 
     return render(request, "gestion/planillero_mis_partidos.html", {
-        "items": items,
+        "grupos_categorias": grupos_categorias,
         "torneo": torneo,
         "torneos": torneos,
         "estado": estado,

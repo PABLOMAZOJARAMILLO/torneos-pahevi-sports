@@ -34,6 +34,13 @@
         flex-wrap: wrap;
         justify-content: flex-end;
     }
+    .categoria-partidos { margin: 14px 0; border: 1px solid rgba(0,255,102,.5); border-radius: 12px; overflow: hidden; }
+    .categoria-partidos > summary { cursor: pointer; padding: 15px; font-weight: 700; color: #00ff66; background: rgba(0,255,102,.08); }
+    .categoria-partidos > summary span { color: #e5e7eb; font-weight: 400; }
+    .fecha-partidos { margin: 10px; border: 1px solid rgba(255,255,255,.22); border-radius: 10px; overflow: hidden; }
+    .fecha-partidos > summary { cursor: pointer; padding: 12px; font-weight: 700; color: #e5e7eb; background: rgba(255,255,255,.06); }
+    .fecha-partidos > summary span { font-weight: 400; }
+    .fecha-partidos .row { margin: 10px; }
     @media (max-width: 640px) {
         .match-actions { width: 100%; }
         .match-actions .btn { width: 100%; }
@@ -66,7 +73,13 @@
     </p>
 </form>
 
-{% for item in items %}
+{% for grupo_categoria in grupos_categorias %}
+<details class="categoria-partidos" {% if forloop.first %}open{% endif %}>
+<summary>{{ grupo_categoria.categoria.nombre }} <span>({{ grupo_categoria.partidos|length }} partidos)</span></summary>
+{% for fecha_fixture in grupo_categoria.fechas %}
+<details class="fecha-partidos" {% if forloop.first %}open{% endif %}>
+<summary>{{ fecha_fixture.etiqueta|etiqueta_fecha }} <span>({{ fecha_fixture.partidos|length }} partidos)</span></summary>
+{% for item in fecha_fixture.partidos %}
 <div class="row">
     <div>
         <strong>{{ item.partido.equipo_local.nombre }} vs {{ item.partido.equipo_visitante.nombre }}</strong>
@@ -93,6 +106,10 @@
         <a class="btn secondary" href="{% url 'contabilidad:cobros_planillero' item.partido.id item.partido.equipo_visitante_id %}">Cobrar {{ item.partido.equipo_visitante.nombre }}</a>
     </div>
 </div>
+{% endfor %}
+</details>
+{% endfor %}
+</details>
 {% empty %}
     <div class="message">No tienes partidos asignados con ese filtro.</div>
 {% endfor %}
