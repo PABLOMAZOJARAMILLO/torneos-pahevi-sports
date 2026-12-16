@@ -1,8 +1,8 @@
 {% extends "gestion/base.html" %}
 {% load texto_limpio %}
 
-{% block title %}Mis partidos{% endblock %}
-{% block heading %}Mis partidos{% endblock %}
+{% block title %}{% if es_admin_cobros %}Partidos y cobros{% else %}Mis partidos{% endif %}{% endblock %}
+{% block heading %}{% if es_admin_cobros %}Partidos y cobros{% else %}Mis partidos{% endif %}{% endblock %}
 
 {% block content %}
 <style>
@@ -49,7 +49,8 @@
 
 <div class="quick-actions">
     <a class="btn" href="{% url 'gestion_planillas_juego' %}">Planillas de juego</a>
-    <a class="btn secondary" href="{% url 'cerrar_sesion' %}">Salir</a>
+    {% if es_admin_cobros %}<a class="btn secondary" href="{% url 'gestion_panel' %}">Volver al panel</a>
+    {% else %}<a class="btn secondary" href="{% url 'cerrar_sesion' %}">Salir</a>{% endif %}
 </div>
 
 <form method="get">

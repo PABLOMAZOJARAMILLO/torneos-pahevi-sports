@@ -3528,6 +3528,7 @@ def panel_principal(request):
             "organizador_actual": organizador_actual,
             "tiene_gestion_torneo": es_editor_torneo(request.user),
             "tiene_equipos_delegado": equipos_delegado_asignados(request.user).exists(),
+            "tiene_partidos_planillero": es_planillero_asignado(request.user),
             "logo_alcaldia": logos["logo_alcaldia"],
             "logo_app": logos["logo_app"],
             "logo_torneo": logos["logo_torneo"],
@@ -3702,6 +3703,7 @@ def panel_principal(request):
         "tiene_gestion_torneo": es_editor_torneo(request.user),
         "puede_descargar_programacion": puede_descargar_programacion(request.user),
         "tiene_equipos_delegado": equipos_delegado_asignados(request.user).exists(),
+        "tiene_partidos_planillero": es_planillero_asignado(request.user),
     })
 
 
@@ -8525,10 +8527,23 @@ def gestion_planilla_juego_nueva(request):
 
 
 @login_required
-@user_passes_test(es_planillero_asignado)
+@user_passes_test(lambda user: es_planillero_asignado(user) or es_editor_torneo(user))
 def planillero_mis_partidos(request):
-    torneo, torneos = torneo_actual_planillero(request)
-    partidos = request.user.partidos_planillero.select_related(
+    es_admin_cobros = es_editor_torneo(request.user)
+    if es_admin_cobros:
+        torneos = Torneo.objects.filter(id__in=[
+            torneo.id for torneo in torneos_para_usuario(request)
+            if puede_gestionar_torneo(request, torneo, "editar")
+        ]).order_by("-fecha_inicio", "nombre")
+        torneo_id = request.GET.get("torneo") or request.session.get("torneo_id")
+        torneo = torneos.filter(id=torneo_id).first() if torneo_id else None
+        if not torneo:
+            torneo = torneos.filter(estado="ACTIVO").first() or torneos.first()
+        partidos_base = Partido.objects.all()
+    else:
+        torneo, torneos = torneo_actual_planillero(request)
+        partidos_base = request.user.partidos_planillero.all()
+    partidos = partidos_base.select_related(
         "categoria",
         "categoria__torneo",
         "equipo_local",
@@ -8543,6 +8558,8 @@ def planillero_mis_partidos(request):
 
     if torneo:
         partidos = partidos.filter(categoria__torneo=torneo)
+    else:
+        partidos = partidos.none()
 
     estado = request.GET.get("estado", "").strip()
     if estado:
@@ -8600,6 +8617,7 @@ def planillero_mis_partidos(request):
         "torneos": torneos,
         "estado": estado,
         "estados": Partido.ESTADOS,
+        "es_admin_cobros": es_admin_cobros,
         "volver_panel_url": reverse("planillero_mis_partidos"),
         "volver_panel_text": "Mis partidos",
     })

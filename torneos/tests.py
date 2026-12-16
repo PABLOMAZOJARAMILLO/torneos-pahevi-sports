@@ -1297,6 +1297,20 @@ class PlanillasJuegoUploadTests(TestCase):
         self.assertContains(response, f"/partido/{partido.id}/editor-movil/")
         self.assertContains(response, "Cargar planilla")
 
+    def test_administrador_ve_partidos_y_cobros_sin_asignacion(self):
+        administrador = User.objects.create_superuser("admin-partidos-cobros", password="clave")
+        self.client.force_login(administrador)
+        response = self.client.get(f"/planillero/partidos/?torneo={self.torneo.id}")
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "Partidos y cobros")
+        self.assertContains(response, self.equipo_local.nombre)
+        self.assertContains(response, f"/contabilidad/partidos/{self.partido.id}/cobros/{self.equipo_local.id}/")
+
+    def test_planillero_ve_cobros_en_sus_partidos(self):
+        self.client.force_login(self.planillero)
+        response = self.client.get(f"/planillero/partidos/?torneo={self.torneo.id}")
+        self.assertContains(response, f"/contabilidad/partidos/{self.partido.id}/cobros/{self.equipo_local.id}/")
+
     def test_planillero_solo_ve_partidos_del_torneo_seleccionado(self):
         partido = self.crear_partido_programado()
         otro_torneo = Torneo.objects.create(nombre="Amistoso", fecha_inicio=date(2026, 7, 1))

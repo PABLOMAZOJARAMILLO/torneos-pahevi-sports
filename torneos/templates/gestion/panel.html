@@ -55,6 +55,13 @@
     </a>
     {% endif %}
 
+    {% if puede_editar %}
+    <a class="card" href="{% url 'planillero_mis_partidos' %}{% if torneo_seleccionado %}?torneo={{ torneo_seleccionado.id }}{% endif %}">
+        <h2>Partidos y cobros</h2>
+        <p class="muted">Seleccionar partido y cobrar a sus equipos sin cambiar de cuenta</p>
+    </a>
+    {% endif %}
+
     {% if puede_cargar_planillas_juego %}
     <a class="card" href="{% url 'gestion_planillas_juego' %}">
         <h2>Planillas de juego</h2>

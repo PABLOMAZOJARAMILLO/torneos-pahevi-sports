@@ -380,7 +380,9 @@ def cobros_planillero(request, partido_id, equipo_id):
         Partido.objects.select_related("categoria__torneo", "equipo_local", "equipo_visitante"),
         pk=partido_id,
     )
-    if not partido.planilleros.filter(pk=request.user.pk).exists():
+    asignado = partido.planilleros.filter(pk=request.user.pk).exists()
+    administrador = request.user.is_staff and puede_gestionar_torneo(request, partido.categoria.torneo, "editar")
+    if not (asignado or administrador):
         raise PermissionDenied
     if equipo_id not in (partido.equipo_local_id, partido.equipo_visitante_id):
         raise PermissionDenied

@@ -63,6 +63,22 @@ class CobrosPlanilleroTests(TestCase):
         }).status_code, 403)
         self.assertFalse(AbonoInscripcion.objects.exists())
 
+    def test_administrador_cobra_sin_ser_planillero_del_partido(self):
+        administrador = User.objects.create_superuser("admin-cobros", password="clave")
+        self.client.force_login(administrador)
+        self.assertEqual(self.client.get(self.url).status_code, 200)
+        respuesta = self.client.post(self.url, {
+            "accion": "abono", "valor": "30000", "fecha": "2026-01-09", "forma_pago": "Efectivo",
+        })
+        self.assertEqual(respuesta.status_code, 302)
+        self.assertEqual(AbonoInscripcion.objects.get().registrado_por, administrador)
+        self.assertEqual(self.cuenta.saldo_inscripcion, Decimal("70000"))
+
+    def test_usuario_staff_sin_permiso_no_cobra(self):
+        usuario = User.objects.create_user("staff-ajeno", password="clave", is_staff=True)
+        self.client.force_login(usuario)
+        self.assertEqual(self.client.get(self.url).status_code, 403)
+
     def test_no_puede_pagar_tarjetas_de_fecha_futura(self):
         futuro = Partido.objects.create(categoria=self.categoria, equipo_local=self.local,
                                         equipo_visitante=self.ajeno, fecha=date(2026, 1, 16), hora=time(16))
